@@ -28,10 +28,12 @@ local apps = {
 		h = 0.95,
 		hl = "Number",
 		shell = "zsh",
+		-- resume：上次 Neovim 关掉时会话还活着，下次在同一目录打开就用这条命令续接
 		choices = {
-			{ name = "Codex", cmd = "codex", codex = true },
+			{ name = "Codex", cmd = "codex", resume = "codex resume --last", codex = true },
 			{ name = "😭[Claude]😭", claude = { dir = nil } },
 			{ name = "Claude", claude = { dir = HOME .. "/.claude1" } },
+			{ name = "Grok", cmd = "grok", resume = "grok -c" },
 			{ name = "Shell", cmd = vim.o.shell },
 		},
 	},

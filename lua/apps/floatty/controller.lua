@@ -77,8 +77,9 @@ local function compute_id(cfg, cwd)
 	return cfg.id or ((cfg.cmd or cfg.name) .. "::" .. cwd)
 end
 
+--- 持久会话：Claude，或配置了 resume（孤儿续接命令）的应用
 local function is_persistent_app(cfg)
-	return cfg and (cfg.claude or cfg.codex)
+	return cfg and (cfg.claude or cfg.resume)
 end
 
 --- 某个 claude 型 choice 指定了自定义 dir，但该目录在本机不存在
@@ -314,7 +315,7 @@ local function hide_if_shown(target_id)
 	return true
 end
 
---- 按应用类型拼出最终命令；claude/codex 会根据注册表判断是否续接孤儿会话。
+--- 按应用类型拼出最终命令；claude 和配置了 resume 的应用会根据注册表判断是否续接孤儿会话。
 local function build_cmd(term, target_cfg, target_id, ctx)
 	local cmd
 	if target_cfg.claude then
@@ -333,10 +334,10 @@ local function build_cmd(term, target_cfg, target_id, ctx)
 			term.claude = claude.new_meta(target_cfg.claude.dir)
 			cmd = claude.build_cmd(term.claude)
 		end
-	elseif target_cfg.codex then
-		-- Codex 没有 Claude 那样可监听的实时状态文件；只记录会话是否
-		-- 在 Neovim 正常存活期间被托管，异常重启时用 --last 恢复。
-		cmd = registry.refresh()[target_id] ~= nil and "codex resume --last" or "codex"
+	elseif target_cfg.resume and registry.refresh()[target_id] ~= nil then
+		-- Codex/Grok 等没有 Claude 那样可监听的实时状态文件；只记录会话是否
+		-- 在 Neovim 存活期间被托管，上次没正常关闭就用 resume 命令接上。
+		cmd = target_cfg.resume
 	end
 	cmd = cmd or target_cfg.cmd or vim.o.shell
 	cmd, term.notification_env = notifications.wrap(cmd, target_cfg, term, target_cfg.cwd or ctx.cwd)
