@@ -74,7 +74,16 @@ local function compute_id(cfg, cwd)
 	if cfg.claude then
 		return ("claude::%s::%s"):format(cfg.claude.dir or "default", cwd)
 	end
-	return cfg.id or ((cfg.cmd or cfg.name) .. "::" .. cwd)
+	if cfg.id then
+		return cfg.id
+	end
+	if cfg.codex then
+		local codex_home = cfg.codex_dir or (cfg.env and cfg.env.CODEX_HOME)
+		if codex_home then
+			return ("codex::%s::%s"):format(codex_home, cwd)
+		end
+	end
+	return ((cfg.cmd or cfg.name) .. "::" .. cwd)
 end
 
 --- 持久会话：Claude，或配置了 resume（孤儿续接命令）的应用
@@ -88,10 +97,11 @@ end
 --- @param c table
 --- @return boolean
 local function claude_dir_missing(c)
-	if not (c.claude and c.claude.dir) then
+	local dir = (c.claude and c.claude.dir) or c.codex_dir
+	if not dir then
 		return false
 	end
-	local stat = vim.uv.fs_stat(c.claude.dir)
+	local stat = vim.uv.fs_stat(dir)
 	return not (stat and stat.type == "directory")
 end
 
@@ -354,15 +364,13 @@ end
 local function spawn_job(term, target_cfg, target_id, ctx)
 	local start_time = vim.uv.hrtime()
 	local final_cmd = build_cmd(term, target_cfg, target_id, ctx)
-	if is_persistent_app(target_cfg) then
-		registry.add(target_id, { ts = os.time() })
-	end
 
 	local spawned_buf = term.buf
-	vim.api.nvim_buf_call(spawned_buf, function()
-		vim.fn.jobstart(final_cmd, {
+	local job_env = vim.tbl_extend("force", term.notification_env or {}, target_cfg.env or {})
+	local job_id = vim.api.nvim_buf_call(spawned_buf, function()
+		return vim.fn.jobstart(final_cmd, {
 			term = true,
-			env = term.notification_env,
+			env = next(job_env) and job_env or nil,
 			cwd = target_cfg.cwd or ctx.cwd,
 			on_exit = function(_, code)
 				vim.schedule(function()
@@ -395,6 +403,9 @@ local function spawn_job(term, target_cfg, target_id, ctx)
 			end,
 		})
 	end)
+	if is_persistent_app(target_cfg) and type(job_id) == "number" and job_id > 0 then
+		registry.add(target_id, { ts = os.time() })
+	end
 	if term.claude then
 		claude.attach(term.claude, function()
 			refresh_claude_title(term)

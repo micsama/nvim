@@ -31,6 +31,14 @@ local apps = {
 		-- resume：上次 Neovim 关掉时会话还活着，下次在同一目录打开就用这条命令续接
 		choices = {
 			{ name = "Codex", cmd = "codex", resume = "codex resume --last", codex = true },
+			{
+				name = "Codex 1",
+				cmd = "codex",
+				resume = "codex resume --last",
+				codex = true,
+				env = { CODEX_HOME = HOME .. "/.codex1" },
+				codex_dir = HOME .. "/.codex1",
+			},
 			{ name = "😭[Claude]😭", claude = { dir = nil } },
 			{ name = "Claude", claude = { dir = HOME .. "/.claude1" } },
 			{ name = "Grok", cmd = "grok", resume = "grok -c" },
