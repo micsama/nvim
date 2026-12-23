@@ -31,6 +31,10 @@ lua-language-server、stylua、ty、ruff、basedpyright、taplo、vtsls、biome�
 | **cargo**（rustup） | `rust_analyzer.lua` 里的 `cargo metadata`/`cargo run`、Rust Runner |
 | **nu** | `nu --lsp` 是 nushell 自带子命令，Mason 装不了 |
 
+### RON 文件支持
+
+在 Neovim 中运行 `:TSInstall ron` 安装高亮解析器。可选的语言服务器用 `cargo install ron-lsp --locked` 安装，确保 `~/.cargo/bin` 在 PATH 中。
+
 ## 🟢 第三档：Floatty / AI 相关
 
 只有用到对应功能时才需要。

@@ -64,6 +64,7 @@ vim.lsp.enable({
 	"basedpyright",           -- Python：强类型检查（比官方 pyright 更激进）
 
 	"taplo",                  -- TOML：TOML 校验与格式化（Taplo/TOML 生态）
+	"ron_lsp",                -- RON：Rusty Object Notation
 	"rust_analyzer",          -- Rust：官方推荐的语言服务器
 
 	"vtsls",
