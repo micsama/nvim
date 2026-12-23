@@ -44,6 +44,15 @@ require("mini.files").setup({
 	},
 })
 
+-- mini.files 打开时会包装 vim.ui.select/input，关闭时还原；但两个标签页同时开着会叠两层，
+-- 关掉一个后残留的包装层会报 "attempt to call field 'select'"。离开标签页前先关掉。
+vim.api.nvim_create_autocmd("TabLeave", {
+	group = vim.api.nvim_create_augroup("plugins.mini_files", {}),
+	callback = function()
+		MiniFiles.close()
+	end,
+})
+
 local function yank(mod)
 	local p = vim.fn.fnamemodify(MiniFiles.get_fs_entry().path, mod)
 	vim.fn.setreg("+", p)
