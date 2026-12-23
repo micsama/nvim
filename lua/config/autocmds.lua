@@ -58,6 +58,15 @@ vim.api.nvim_create_autocmd("TermOpen", {
 	desc = "Terminal: wrap long lines and enter insert mode",
 })
 
+-- 复制/粘贴后短暂高亮受影响区域（0.13 vim.hl.hl_op 同时支持 TextYankPost / TextPutPost）
+vim.api.nvim_create_autocmd({ "TextYankPost", "TextPutPost" }, {
+	group = custom_group,
+	callback = function()
+		vim.hl.hl_op({ timeout = 200 })
+	end,
+	desc = "Highlight yanked/put text",
+})
+
 -- 配置修改后重启 Neovim，避免 source 与 require 缓存造成部分重载。
 
 vim.filetype.add({

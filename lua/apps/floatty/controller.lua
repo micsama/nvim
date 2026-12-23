@@ -319,9 +319,6 @@ local function hide_if_shown(target_id)
 	else
 		vim.api.nvim_win_close(active.win, true)
 	end
-	vim.schedule(function()
-		vim.cmd("checktime")
-	end)
 	return true
 end
 

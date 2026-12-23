@@ -92,7 +92,7 @@ function M.statusline_segment()
 end
 
 function M.setup()
-	vim.fn.mkdir(probe.directory, "p", 448)
+	vim.fs.mkdir(probe.directory, { parents = true, mode = 448 })
 	vim.api.nvim_create_user_command("Proxy", M.pick, {})
 	vim.cmd([[cnoreabbrev <expr> proxy getcmdtype() == ':' && getcmdline() ==# 'proxy' ? 'Proxy' : 'proxy']])
 	local group = vim.api.nvim_create_augroup("apps.network", { clear = true })
