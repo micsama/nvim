@@ -5,7 +5,7 @@
       "src": "https://github.com/kaymmm/bullets.nvim"
     },
     "codecompanion.nvim": {
-      "rev": "117d57b604ac2125040baac9b8c3a67cc7281c8b",
+      "rev": "2c7f7f660cbce8426863028238674bd2baeef6dd",
       "src": "https://github.com/olimorris/codecompanion.nvim"
     },
     "faster.nvim": {
@@ -13,7 +13,7 @@
       "src": "https://github.com/pteroctopus/faster.nvim"
     },
     "hlchunk.nvim": {
-      "rev": "4ddc056e4ca45f1c7dc6aa21935df710b263b1aa",
+      "rev": "7ed70ad9e0e46fb33fda1e483ec28d8de380d5e8",
       "src": "https://github.com/shellRaining/hlchunk.nvim"
     },
     "mason.nvim": {
@@ -21,11 +21,11 @@
       "src": "https://github.com/williamboman/mason.nvim"
     },
     "mini.nvim": {
-      "rev": "f9ac12d7cbd2563cfc2cce9a8152fc8df2ad0d6f",
+      "rev": "0ba9b9911720938f22d7c0bbdd6fd116888f6ddd",
       "src": "https://github.com/nvim-mini/mini.nvim"
     },
     "nvim": {
-      "rev": "edefef779ab08ce1a4a404713e3012b0d202bd35",
+      "rev": "0fc09c2756ba025daca0ade5134665cadd78c5c9",
       "src": "https://github.com/catppuccin/nvim"
     },
     "nvim-neoclip.lua": {
@@ -37,15 +37,15 @@
       "src": "https://github.com/rcarriga/nvim-notify"
     },
     "nvim-treesitter": {
-      "rev": "19bdfc04f40ed2ccb3340591d125f759b0406875",
+      "rev": "bd2f04e914c14758628908b07439165861055615",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
     },
     "nvim-treesitter-context": {
-      "rev": "f3061339b8eaf9fda873600bc425b8d2d8502533",
+      "rev": "31ec3ecf0e9b3b62d6e725e4aeba5c4d19699800",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter-context"
     },
     "nvim-ts-autotag": {
-      "rev": "88c1453db4ba7dd24131086fe51fdf74e587d275",
+      "rev": "dbecc3dacf47cfb6a68c444fc2243034986a61ee",
       "src": "https://github.com/windwp/nvim-ts-autotag"
     },
     "plenary.nvim": {
@@ -53,7 +53,7 @@
       "src": "https://github.com/nvim-lua/plenary.nvim"
     },
     "render-markdown.nvim": {
-      "rev": "9c235bedc4f96145e63fcad5b78cd78bce8822c4",
+      "rev": "d0eec75532054052517b493f70d9e804fb40a35c",
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
     },
     "sqlite.lua": {
