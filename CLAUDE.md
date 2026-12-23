@@ -171,7 +171,7 @@ vim.pack.add({
 ## 重要注意事项
 
 1. **Neovim 版本要求**：必须使用 Neovim 0.13-dev Nightly（使用了原生 `vim.pack`、`vim._core.ui2` 等特性）。
-2. **启动优化**：LSP 和部分插件通过 `lua/config/deferred.lua` 延迟到 `VimEnter` / `FileType`；telescope、codecompanion、markdown 插件、Mason 按需加载（见上文）。改动后可用 `nvim --startuptime` 对比，当前基线约 50ms。
+2. **启动优化**：LSP 和部分插件通过 `lua/config/deferred.lua` 延迟到 `VimEnter` / `FileType`；telescope、codecompanion、markdown 插件、Mason 按需加载（见上文）。改动后可用 `nvim --startuptime` 对比，当前基线约 42ms（`scripts/nvim_startup_bench.py` 中位数）。
 3. **macOS 特性**：
 * 默认使用 `nu` (Nushell)（在 `base.lua` 中设置）
 * `utils/map.lua` 中的 Command 键映射处理 macOS 的 `<D-key>` 语法
