@@ -59,12 +59,13 @@
 * **约定**：模块 `require` 时无副作用；keymap、user command、augroup（命名 `apps.<name>`）全部在 `M.setup()` 中注册，由 `init.lua` 的 apps 循环统一调用
 * **`floatty/`**: **自定义浮动终端/窗口管理器**
   * `init.lua`: `setup()`（keymap / autocmd）、`statusline_segment()`（状态栏只调这一个）、`toggle` / `pick`
-  * `controller.lua`: 终端生命周期；`toggle` = `resolve_target` → `hide_if_shown` → 互斥关窗 → `show_term`（→ `spawn_job`）
+  * `controller.lua`: 终端生命周期；`toggle` = `resolve_target` → `hide_if_shown` → claude gate → 互斥关窗 → `show_term`（→ `spawn_job`）
   * `registry.lua`: 持久会话注册表（Claude 及配置了 `resume` 的应用如 Codex/Grok 的孤儿会话续接）
   * `claude.lua`: Claude Code 会话元数据 watcher（`STATUS_GLYPHS`、`--session-id`、`-c` 续接）
   * `pulse.lua`: Claude busy 时的呼吸边框
+  * `gate.lua`: Claude 启动闸门（出口国家与 `claude_gate.expected_country` 不符或探测不可用时需确认）
   * 多种模式：终端、Lazygit、AI 菜单 (Codex/Claude/Grok/Shell)；**Runner 模式**根据文件类型自动选择运行命令（Python: `uv run`, Lua: `lua` 等）
-* `network/`: 代理出口切换（`:Proxy`）与出口国家探测；`init.lua` 提供 `apply_saved()`（init.lua 最早调用，恢复代理环境变量）和 `statusline_segment()`，`probe.lua` 用 flock 让多实例共享 curl 探测结果
+* `network/`: 代理出口切换（`:Proxy`）与出口国家探测；`init.lua` 提供 `apply_saved()`（init.lua 最早调用，恢复代理环境变量）、`statusline_segment()` 和 `exit_summary()`（供其他模块查询当前出口国家），`probe.lua` 用 flock 让多实例共享 curl 探测结果
 * `proctop.lua`: 子进程 CPU/内存监视器（`<D-p>` / `:ProcTop`）
 * `recent_repos.lua`: 最近 Git 仓库 frecency 排序与 Telescope picker；自己监听 `VimEnter` / `DirChanged` / `TabEnter`，cwd 为 git 根时计一次访问
 * `zoom.lua`: 窗口最大化/恢复切换（`<D-f>`）
@@ -158,6 +159,7 @@ vim.pack.add({
 
 * 通过快捷键启动不同模式：`<D-g>`（终端）、`<D-i>`（Lazygit）、`<D-e>`（AI/Shell 菜单，`<M-e>` 选择器）、`<D-r>`（Runner 运行）
 * Runner 会自动识别文件类型并执行代码（定义在 `lua/config/floatty.lua` 的 `runners` 表中）
+* **Claude 闸门**：启动新的 Claude 会话前，若出口探测国家不是 `claude_gate.expected_country`（默认 AU，含探测失败/过期）会先弹确认；复活后台已存活的会话不拦
 * 常改选项在 `lua/config/floatty.lua`；实现在 `lua/apps/floatty/`
 
 ### 修改 Vim 选项

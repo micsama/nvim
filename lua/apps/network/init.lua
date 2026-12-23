@@ -63,6 +63,17 @@ function M.pick()
 	end)
 end
 
+--- 当前出口的探测结论，供其他模块（如 floatty 的 Claude 闸门）查询。
+--- country 仅在"成功且新鲜"时为两位国家码，其余情况为 nil（调用方按不可信处理）。
+function M.exit_summary()
+	local record = probe.get(selected)
+	return {
+		label = selected.name,
+		country = probe.fresh(record) and record.status == "ok" and record.country or nil,
+		detail = probe.describe(selected),
+	}
+end
+
 function M.statusline_segment()
 	local record = probe.get(selected)
 	local label = selected.name

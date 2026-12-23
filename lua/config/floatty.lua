@@ -46,6 +46,8 @@ return {
 	apps = apps,
 	runners = runners,
 	autoclose_ms = autoclose_ms,
+	-- Claude 启动闸门：出口探测国家与 expected_country 不符（含探测失败/过期）时，打开需确认
+	claude_gate = { expected_country = "AU" },
 	window = { w = 0.8, h = 0.8, border = "rounded", zindex = 50 },
 	notifications = { enabled = true, poll_ms = 1000, timeout_ms = 5000, retention_s = 86400 },
 	pulse = { enabled = true, period_s = 4.8, interval_ms = 80 },

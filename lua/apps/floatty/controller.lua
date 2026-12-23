@@ -247,7 +247,7 @@ end
 
 -- =============================================================================
 -- 3. 核心控制器 (Controller)
--- toggle = resolve_target → hide_if_shown → 互斥关窗 → show_term（→ spawn_job）
+-- toggle = resolve_target → hide_if_shown → claude gate → 互斥关窗 → show_term（→ spawn_job）
 -- =============================================================================
 
 --- 阶段 1: 解析目标。
@@ -442,7 +442,8 @@ local function show_term(raw, target_cfg, target_id, ctx)
 	state.last_id = target_id
 end
 
-function M.toggle(raw, choice)
+--- toggle 主体；bypass_gate 仅供闸门确认后的重入使用。
+local function do_toggle(raw, choice, bypass_gate)
 	local ctx = get_ctx()
 	local target_cfg, target_id = resolve_target(raw, choice, ctx)
 	if not target_cfg then
@@ -456,6 +457,21 @@ function M.toggle(raw, choice)
 		return
 	end
 
+	-- Claude 闸门：只拦"将启动新的 Claude 进程"（全新会话或孤儿续接）；
+	-- 复活后台活会话只是重新显示窗口，不产生新的网络请求，不拦。
+	-- 确认是异步的，取消则到此为止，尚未开关任何窗口，无副作用需要回滚。
+	if not bypass_gate then
+		local gate = require("apps.floatty.gate")
+		local _, status = term_status(target_id)
+		if gate.required(target_cfg) and not status.alive then
+			if not gate.check(function()
+				do_toggle(raw, choice, true)
+			end) then
+				return
+			end
+		end
+	end
+
 	-- 阶段 3: 互斥关窗 —— 屏幕上若有别的浮动窗，关窗保留 buf
 	if state.last_id and state.last_id ~= target_id then
 		local last = state.terms[state.last_id]
@@ -465,6 +481,10 @@ function M.toggle(raw, choice)
 	end
 
 	show_term(raw, target_cfg, target_id, ctx)
+end
+
+function M.toggle(raw, choice)
+	do_toggle(raw, choice)
 end
 
 -- =============================================================================
