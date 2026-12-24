@@ -5,7 +5,7 @@
       "src": "https://github.com/kaymmm/bullets.nvim"
     },
     "codecompanion.nvim": {
-      "rev": "2c7f7f660cbce8426863028238674bd2baeef6dd",
+      "rev": "b42a68353ab6824418f13a9c4efeaf001b5c10f2",
       "src": "https://github.com/olimorris/codecompanion.nvim"
     },
     "faster.nvim": {
@@ -37,7 +37,7 @@
       "src": "https://github.com/rcarriga/nvim-notify"
     },
     "nvim-treesitter": {
-      "rev": "bd2f04e914c14758628908b07439165861055615",
+      "rev": "0ea9b65612c28ea189430686c57c37df9b0b9551",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
     },
     "nvim-treesitter-context": {
@@ -45,7 +45,7 @@
       "src": "https://github.com/nvim-treesitter/nvim-treesitter-context"
     },
     "nvim-ts-autotag": {
-      "rev": "dbecc3dacf47cfb6a68c444fc2243034986a61ee",
+      "rev": "6a80e5ad6976521105ef936690d9a2b97918e332",
       "src": "https://github.com/windwp/nvim-ts-autotag"
     },
     "plenary.nvim": {

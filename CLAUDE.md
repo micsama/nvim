@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-这是一个个人 Neovim 配置仓库，专注于轻量化、可读性以及易维护性。该配置针对 **Neovim 0.13-dev Nightly** 版本设计，核心插件套件使用 `mini.nvim`，并采用 `vim.pack`（Neovim 原生插件管理）替代了 lazy.nvim 或 packer.nvim 等外部插件管理器。
+这是一个个人 Neovim 配置仓库，专注于轻量化、可读性以及易维护性。该配置针对 **Neovim 0.14-dev Nightly** 版本设计，核心插件套件使用 `mini.nvim`，并采用 `vim.pack`（Neovim 原生插件管理）替代了 lazy.nvim 或 packer.nvim 等外部插件管理器。
 
 **核心设计原则：**
 
@@ -170,7 +170,7 @@ vim.pack.add({
 
 ## 重要注意事项
 
-1. **Neovim 版本要求**：必须使用 Neovim 0.13-dev Nightly（使用了原生 `vim.pack`、`vim._core.ui2` 等特性）。
+1. **Neovim 版本要求**：必须使用 Neovim 0.14-dev Nightly（使用了原生 `vim.pack`、`vim._core.ui2` 等特性）。
 2. **启动优化**：LSP 和部分插件通过 `lua/config/deferred.lua` 延迟到 `VimEnter` / `FileType`；telescope、codecompanion、markdown 插件、Mason 按需加载（见上文）。改动后可用 `nvim --startuptime` 对比，当前基线约 42ms（`scripts/nvim_startup_bench.py` 中位数）。
 3. **macOS 特性**：
 * 默认使用 `nu` (Nushell)（在 `base.lua` 中设置）
