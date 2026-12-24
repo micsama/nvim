@@ -3,6 +3,8 @@
 --   controller.lua  终端生命周期（toggle / pick / idle 关闭）
 --   registry.lua    持久会话注册表（孤儿会话续接）
 --   claude.lua      Claude Code 会话元数据 watcher
+--   instances.lua   登记本 nvim 开着的 AI
+--   overview.lua    跨项目 AI 列表与跳转
 --   pulse.lua       busy 时的呼吸边框
 -- 用户可调选项在 lua/config/floatty.lua。
 -- =============================================================================
@@ -70,6 +72,27 @@ function M.setup()
 			vim.cmd.redrawstatus()
 		end,
 	})
+
+	vim.api.nvim_create_autocmd("VimLeavePre", {
+		group = group,
+		callback = function()
+			require("apps.floatty.instances").remove()
+		end,
+	})
+
+	vim.api.nvim_create_autocmd({ "FocusGained", "FocusLost" }, { group = group, callback = controller.mark_seen })
+
+	local options = require("config.floatty")
+	for key, item in pairs({
+		[options.overview_key] = { action = "pick", desc = "所有项目的 AI" },
+		[options.next_key] = { action = "next", desc = "跳到下一个该处理的 AI" },
+	}) do
+		local function run()
+			require("apps.floatty.overview")[item.action]()
+		end
+		map.map("nvi", key, run, item.desc)
+		map.map_terminal_action(key, run, item.desc)
+	end
 
 	for _, x in ipairs(controller.APPS) do
 		local function toggle()

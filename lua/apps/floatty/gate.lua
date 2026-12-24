@@ -5,10 +5,14 @@
 local M = {}
 local options = require("config.floatty")
 
---- 该 cfg 是否受闸门约束：Claude 型 choice 且 claude_gate 配置了期望国家。
+--- 该 cfg 是否受闸门约束：除 exempt_profile 外的 Claude，且配置了期望国家。
 function M.required(cfg)
 	local gate = options.claude_gate
-	return cfg ~= nil and cfg.claude ~= nil and gate ~= nil and gate.expected_country ~= nil
+	return cfg ~= nil
+		and cfg.claude ~= nil
+		and gate ~= nil
+		and gate.expected_country ~= nil
+		and (cfg.claude.profile == nil or cfg.claude.profile ~= gate.exempt_profile)
 end
 
 --- 启动前检查：出口国家与期望一致 → 同步返回 true 放行；否则弹确认框，

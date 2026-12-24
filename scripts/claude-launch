@@ -1,0 +1,46 @@
+#!/bin/sh
+# 统一启动 Claude Code：选账号目录、代理，清掉会串味的变量，然后 exec claude。
+#   claude-launch work [参数…]   公司：~/.claude，固定直连
+#   claude-launch me   [参数…]   个人：~/.claude1，走代理，不带公司遥测
+# CLAUDE_LAUNCH_PROXY       个人用的代理：未设置 → 1082；空 → 直连；其他 → 该地址
+# CLAUDE_LAUNCH_EXPECT_DIR  调用方跟踪状态用的账号目录，与这里不一致就报错
+# 出口国家由调用方检查。本文件不放任何 token。
+set -eu
+
+profile=${1:-}
+[ $# -gt 0 ] && shift
+
+case $profile in
+work) dir=$HOME/.claude proxy= ;;
+me) dir=$HOME/.claude1 proxy=${CLAUDE_LAUNCH_PROXY-http://127.0.0.1:1082} ;;
+*) echo "用法：claude-launch <work|me> [claude 参数…]" >&2; exit 64 ;;
+esac
+
+expect=${CLAUDE_LAUNCH_EXPECT_DIR:-$dir}
+if [ "$expect" != "$dir" ]; then
+	echo "claude-launch：${profile} 的目录是 ${dir}，调用方却在跟踪 ${expect}，请改成一致" >&2
+	exit 64
+fi
+
+unset_matching() {
+	for name in $(env | sed -n "s/^\($1\)=.*/\1/p"); do unset "$name"; done
+}
+
+unset_matching 'ANTHROPIC_[A-Za-z0-9_]*'
+unset CLAUDE_CONFIG_DIR CLAUDE_LAUNCH_PROXY CLAUDE_LAUNCH_EXPECT_DIR
+unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+
+if [ "$profile" = work ]; then
+	# 默认目录不设 CLAUDE_CONFIG_DIR，与直接运行 claude 一致
+	export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+else
+	export CLAUDE_CONFIG_DIR="$dir"
+	unset_matching 'OTEL_[A-Za-z0-9_]*'
+	unset CLAUDE_CODE_ENABLE_TELEMETRY
+fi
+
+if [ -n "$proxy" ]; then
+	export http_proxy="$proxy" https_proxy="$proxy" HTTP_PROXY="$proxy" HTTPS_PROXY="$proxy"
+fi
+
+exec claude "$@"

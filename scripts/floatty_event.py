@@ -19,7 +19,8 @@ def clean(value, limit=200):
 
 
 def remove_requests(root, env, session, key=None):
-    for path in (root / "pending").glob("*.json"):
+    # claimed (already notified) too: the cross-project list reads both.
+    for path in [*(root / "pending").glob("*.json"), *(root / "claimed").glob("*.json")]:
         try:
             event = json.loads(path.read_text())
             if (

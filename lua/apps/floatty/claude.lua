@@ -2,7 +2,7 @@
 -- apps.floatty.claude — 把 Claude Code 的 sessions/<pid>.json 元数据映射给浮窗 UI
 -- =============================================================================
 -- 主要职责：
---   * 生成 UUID & 拼装 `claude --session-id ... -n ...` 启动命令
+--   * 生成 UUID & 拼装 `claude-launch <账号> --session-id ... -n ...` 启动命令
 --   * 在 ~/.claude*/sessions/ 里轮询找到自己的 JSON，然后改用 fs_event 监听
 --   * 一旦 .name / .status 发生变化，触发上层注册的 on_change 回调
 -- 不负责实际改窗口标题 —— 那是调用方（controller / statusline_segment）的工作。
@@ -13,7 +13,8 @@ local HOME = vim.env.HOME
 local json_store = require("utils.json_store")
 
 local POLL_INTERVAL_MS = 120
-local POLL_MAX_TRIES = 40 -- 兜底 ~5s 还找不到 json 就放弃
+local POLL_MAX_TRIES = 40 -- ~5s 还找不到 json 就放慢（可能停在信任目录等确认界面），进程退出时由 detach 停掉
+local POLL_SLOW_MS = 2000
 
 M.STATUS_GLYPHS = {
 	busy = { icon = "●", hl = "WarningMsg" }, -- 跑中
@@ -23,7 +24,8 @@ M.STATUS_GLYPHS = {
 
 --- @class ClaudeMeta
 --- @field dir          string|nil       CLAUDE_CONFIG_DIR；nil → 默认 ~/.claude
---- @field session_id   string           我们生成并通过 --session-id 注入的 UUID
+--- @field session_id   string|nil       我们生成并通过 --session-id 注入的 UUID
+--- @field pid          integer|nil      Claude 进程号（启动命令一路 exec，即 job 的 pid）
 --- @field initial_tag  string           通过 -n 注入的初始展示名（兜底）
 --- @field json_path    string|nil       sessions/<pid>.json，发现后填充
 --- @field name         string|nil       最新 /rename 名
@@ -52,11 +54,40 @@ function M.new_meta(dir)
 	}
 end
 
+--- 账号目录 → scripts/claude-launch 的账号名，取自 config.floatty 的菜单项
+local function profile_of(dir)
+	for _, app in ipairs(require("config.floatty").apps) do
+		for _, choice in ipairs(app.choices or {}) do
+			if choice.claude and choice.claude.dir == dir then
+				return choice.claude.profile
+			end
+		end
+	end
+	error("config.floatty 里没有这个 Claude 目录：" .. tostring(dir))
+end
+
+--- 目录、代理和环境清理都交给 claude-launch（nushell 的 claude / claude1 也用它）。
+--- 代理传 nvim 当前选的出口，空串表示直连；只有个人账号会用到。
+--- 没配账号名的默认目录（家里电脑）直接运行 claude，环境跟随 nvim。
+local function launcher(dir)
+	local profile = profile_of(dir)
+	if not profile then
+		assert(not dir, "自定义 Claude 目录必须配置 profile")
+		return "claude"
+	end
+	local quote = vim.fn.shellescape
+	return ("env CLAUDE_LAUNCH_PROXY=%s CLAUDE_LAUNCH_EXPECT_DIR=%s %s %s"):format(
+		quote(vim.env.https_proxy or ""),
+		quote(dir or (HOME .. "/.claude")),
+		quote(vim.fn.stdpath("config") .. "/scripts/claude-launch"),
+		profile
+	)
+end
+
 --- @param meta ClaudeMeta
 function M.build_cmd(meta)
-	local prefix = meta.dir and ("env CLAUDE_CONFIG_DIR=%s "):format(vim.fn.shellescape(meta.dir)) or ""
-	return ("%sclaude --session-id %s -n %s"):format(
-		prefix,
+	return ("%s --session-id %s -n %s"):format(
+		launcher(meta.dir),
 		meta.session_id,
 		vim.fn.shellescape(meta.initial_tag)
 	)
@@ -65,14 +96,13 @@ end
 --- 续上一次被打断（未正常关闭）的对话，不生成新 session-id/watcher
 --- @param dir string|nil
 function M.build_continue_cmd(dir)
-	local prefix = dir and ("env CLAUDE_CONFIG_DIR=%s "):format(vim.fn.shellescape(dir)) or ""
-	return prefix .. "claude -c"
+	return launcher(dir) .. " -c"
 end
 
 --- 孤儿续接专用 meta：session_id 是从磁盘历史里反查出来的（而非自己生成），
 --- 因此不需要 initial_tag —— name/status 会由 attach() 从 sessions/<pid>.json 拉取。
 --- @param dir string|nil
---- @param session_id string
+--- @param session_id string|nil  反查不到时只靠进程号匹配
 --- @return ClaudeMeta
 function M.new_meta_resume(dir, session_id)
 	return {
@@ -122,8 +152,19 @@ local function read_session_json(path)
 	return json_store.read(path, nil)
 end
 
-local function find_session_json(dir, session_id)
+--- 先按进程号找：续接或在 Claude 里换了对话时 session id 会变，进程号不会。
+local function find_session_json(dir, session_id, pid)
 	local sdir = (dir or (HOME .. "/.claude")) .. "/sessions"
+	if pid then
+		local path = ("%s/%d.json"):format(sdir, pid)
+		local obj = read_session_json(path)
+		if obj then
+			return path, obj
+		end
+	end
+	if not session_id then
+		return nil
+	end
 	local h = vim.uv.fs_scandir(sdir)
 	if not h then
 		return nil
@@ -209,7 +250,7 @@ function M.attach(meta, on_change)
 	meta.poll_timer = timer
 	timer:start(0, POLL_INTERVAL_MS, function()
 		tries = tries + 1
-		local path, obj = find_session_json(meta.dir, meta.session_id)
+		local path, obj = find_session_json(meta.dir, meta.session_id, meta.pid)
 		if path then
 			meta.json_path = path
 			meta.name = obj.name
@@ -221,10 +262,8 @@ function M.attach(meta, on_change)
 				on_change()
 				start_fs_event()
 			end)
-		elseif tries >= POLL_MAX_TRIES then
-			timer:stop()
-			timer:close()
-			meta.poll_timer = nil
+		elseif tries == POLL_MAX_TRIES then
+			timer:set_repeat(POLL_SLOW_MS)
 		end
 	end)
 end

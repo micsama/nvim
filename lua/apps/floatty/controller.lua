@@ -7,6 +7,7 @@ local claude = require("apps.floatty.claude")
 local registry = require("apps.floatty.registry")
 local pulse = require("apps.floatty.pulse")
 local notifications = require("apps.floatty.notifications")
+local instances = require("apps.floatty.instances")
 
 -- =============================================================================
 -- 0. 全局状态中心
@@ -110,6 +111,53 @@ local function term_status(id)
 			exited = buf_alive and term.exited ~= nil,
 			visible = buf_alive and term.win ~= nil and vim.api.nvim_win_is_valid(term.win),
 		}
+end
+
+--- 把本实例活着的 AI 登记给其他 nvim；内容没变时不写盘。
+local function publish()
+	local terms = {}
+	for id in pairs(state.terms) do
+		local term, st = term_status(id)
+		if st.alive and is_persistent_app(term.cfg) then
+			terms[#terms + 1] = {
+				id = id,
+				name = term.cfg.name,
+				cwd = term.cwd,
+				notification_id = term.notification_id,
+				seen_at = term.seen_at,
+				claude_json = term.claude and term.claude.json_path,
+				claude_name = term.claude and term.claude.name,
+			}
+		end
+	end
+	instances.write(terms)
+end
+
+local function on_screen(term)
+	return term.win ~= nil
+		and vim.api.nvim_win_is_valid(term.win)
+		and vim.api.nvim_win_get_tabpage(term.win) == vim.api.nvim_get_current_tabpage()
+end
+
+--- 该终端此刻是否显示在本实例的当前标签页上
+function M.is_on_screen(id)
+	local term = state.terms[id]
+	return term ~= nil and on_screen(term)
+end
+
+local function now()
+	local sec, usec = vim.uv.gettimeofday()
+	return sec + usec / 1e6
+end
+
+--- 焦点进出本窗口时，把正显示着的 AI 记为“看过”，此前完成的不再算“刚完成”。
+function M.mark_seen()
+	for _, term in pairs(state.terms) do
+		if on_screen(term) then
+			term.seen_at = now()
+		end
+	end
+	publish()
 end
 
 --- 给 statusline 用：返回 APPS 菜单里当前后台存活的选项
@@ -222,6 +270,7 @@ local function kill_term(id, expected)
 	if state.last_id == id then
 		state.last_id = nil
 	end
+	publish()
 end
 
 --- 隐藏超过配置的时限后关闭终端；timer 身份校验可拦截已经入队的旧回调。
@@ -325,11 +374,9 @@ local function build_cmd(term, target_cfg, target_id, ctx)
 		if was_orphan then
 			cmd = claude.build_continue_cmd(target_cfg.claude.dir)
 			-- -c 会续接 cwd 下最近一次会话；反查它的 session id，
-			-- 让 watcher 重新挂上（找不到则退化为无状态图标，行为同旧版）。
+			-- 作为进程号匹配不上时的后备。
 			local sid = claude.find_latest_session_id(target_cfg.claude.dir, ctx.cwd)
-			if sid then
-				term.claude = claude.new_meta_resume(target_cfg.claude.dir, sid)
-			end
+			term.claude = claude.new_meta_resume(target_cfg.claude.dir, sid)
 		else
 			term.claude = claude.new_meta(target_cfg.claude.dir)
 			cmd = claude.build_cmd(term.claude)
@@ -353,6 +400,7 @@ end
 --- 在 term.buf 里启动 job；退出时更新标题/边框，成功退出的延迟自动关闭。
 local function spawn_job(term, target_cfg, target_id, ctx)
 	local start_time = vim.uv.hrtime()
+	term.cwd = target_cfg.cwd or ctx.cwd
 	local final_cmd = build_cmd(term, target_cfg, target_id, ctx)
 	if is_persistent_app(target_cfg) then
 		registry.add(target_id, { ts = os.time() })
@@ -360,16 +408,17 @@ local function spawn_job(term, target_cfg, target_id, ctx)
 
 	local spawned_buf = term.buf
 	vim.api.nvim_buf_call(spawned_buf, function()
-		vim.fn.jobstart(final_cmd, {
+		local job = vim.fn.jobstart(final_cmd, {
 			term = true,
 			env = term.notification_env,
-			cwd = target_cfg.cwd or ctx.cwd,
+			cwd = term.cwd,
 			on_exit = function(_, code)
 				vim.schedule(function()
 					if state.terms[target_id] ~= term or term.buf ~= spawned_buf then
 						return -- 旧 job 的退出事件不能修改新实例或它的注册记录。
 					end
 					term.exited = code
+					publish()
 					claude.detach(term.claude)
 					if is_persistent_app(target_cfg) then
 						registry.remove(target_id)
@@ -394,9 +443,13 @@ local function spawn_job(term, target_cfg, target_id, ctx)
 				end)
 			end,
 		})
+		if term.claude and job > 0 then
+			term.claude.pid = vim.fn.jobpid(job)
+		end
 	end)
 	if term.claude then
 		claude.attach(term.claude, function()
+			publish()
 			refresh_claude_title(term)
 		end)
 	end
@@ -440,6 +493,41 @@ local function show_term(raw, target_cfg, target_id, ctx)
 
 	state.terms[target_id] = term
 	state.last_id = target_id
+	term.seen_at = now()
+	publish()
+end
+
+--- 关掉屏幕上的另一个浮窗，保留它的 buf
+local function hide_other(target_id)
+	if state.last_id and state.last_id ~= target_id then
+		local last = state.terms[state.last_id]
+		if last and last.win and vim.api.nvim_win_is_valid(last.win) then
+			vim.api.nvim_win_close(last.win, true)
+		end
+	end
+end
+
+--- 按终端编号显示已有的浮窗（跨项目跳转用）。与 toggle 不同：已显示时只聚焦，绝不关闭；
+--- 已退出的不会重新启动。
+--- @return boolean  终端还活着并已显示
+function M.show(id)
+	local term, st = term_status(id)
+	if not st.alive then
+		return false
+	end
+	if st.visible then
+		if vim.api.nvim_win_get_tabpage(term.win) == vim.api.nvim_get_current_tabpage() then
+			vim.api.nvim_set_current_win(term.win)
+			vim.cmd("startinsert")
+			term.seen_at = now()
+			publish()
+			return true
+		end
+		vim.api.nvim_win_close(term.win, true)
+	end
+	hide_other(id)
+	show_term(term.raw_source, term.cfg, id, get_ctx())
+	return true
 end
 
 --- toggle 主体；bypass_gate 仅供闸门确认后的重入使用。
@@ -473,13 +561,7 @@ local function do_toggle(raw, choice, bypass_gate)
 	end
 
 	-- 阶段 3: 互斥关窗 —— 屏幕上若有别的浮动窗，关窗保留 buf
-	if state.last_id and state.last_id ~= target_id then
-		local last = state.terms[state.last_id]
-		if last and last.win and vim.api.nvim_win_is_valid(last.win) then
-			vim.api.nvim_win_close(last.win, true)
-		end
-	end
-
+	hide_other(target_id)
 	show_term(raw, target_cfg, target_id, ctx)
 end
 
@@ -588,6 +670,11 @@ function M.on_win_closed(win)
 				state.last_id = nil
 			end
 			schedule_idle_close(id, term)
+			-- 人在这个窗口里关掉它才算看过；被远程跳转换下来的不算
+			if notifications.is_focused() then
+				term.seen_at = now()
+				publish()
+			end
 			break
 		end
 	end

@@ -4,10 +4,15 @@ local uv = vim.uv
 local store = require("utils.json_store")
 local options = require("config.floatty").notifications
 local instance_id = vim.fn.getpid() .. "-" .. uv.hrtime()
+M.instance_id = instance_id
 local root = vim.fn.stdpath("state") .. "/floatty-notifications"
 local timer, focused, current_term
 local last_cleanup = 0
 local key_ns = vim.api.nvim_create_namespace("floatty.notifications.focus")
+
+function M.is_focused()
+	return focused == true
+end
 
 function M.is_foreground()
 	return focused and store.read(root .. "/foreground.json", {}).instance_id == instance_id
@@ -79,6 +84,26 @@ local function drain()
 		lines[#lines + 1] = ("另有 %d 条提醒"):format(#events - 5)
 	end
 	vim.notify(table.concat(lines, "\n"), level, { title = "Floatty", timeout = options.timeout_ms })
+end
+
+--- 每个终端最近一条事件（含已弹过窗的），给跨项目列表推断 Codex 的状态。
+--- @return table<string, table>  键为 notification_id
+function M.latest_events()
+	local latest = {}
+	for _, directory in ipairs({ "pending", "claimed" }) do
+		for name, kind in vim.fs.dir(root .. "/" .. directory) do
+			if kind == "file" and name:match("^[a-f0-9]+%.json$") then
+				local event = store.read(root .. "/" .. directory .. "/" .. name, {})
+				if event.term_id and type(event.created_at) == "number" then
+					local old = latest[event.term_id]
+					if not old or event.created_at > old.created_at then
+						latest[event.term_id] = event
+					end
+				end
+			end
+		end
+	end
+	return latest
 end
 
 function M.stop()
