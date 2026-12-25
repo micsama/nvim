@@ -38,3 +38,6 @@ Session.vim
 GEMINI.md
 /scripts/summary.md
 __pycache__/
+
+# 只留在本机的工作流笔记
+/docs/design/ai-workflow.md

@@ -122,7 +122,7 @@ function M.setup(group, get_current_term)
 		return
 	end
 	for _, directory in ipairs({ "pending", "claimed" }) do
-		vim.fn.mkdir(root .. "/" .. directory, "p", 448)
+		vim.fs.mkdir(root .. "/" .. directory, { parents = true, mode = 448 })
 	end
 	current_term = get_current_term
 	local function focus()

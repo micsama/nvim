@@ -32,7 +32,7 @@ vim.opt.completeopt = "menuone,noselect" -- 补全菜单：总是显示菜单，
 vim.opt.sessionoptions = { "curdir", "tabpages", "winsize", "help", "globals", "terminal" }
 vim.opt.updatetime = 100 -- 触发LSP和CursorHold事件的时间间隔（毫秒）。
 vim.opt.inccommand = "split" -- 实时预览命令效果（如替换命令）到分割窗口。
-vim.opt.shortmess:append("c") -- 缩短某些消息显示（如补全菜单）。
+vim.opt.shortmess:append("cu") -- 不显示补全菜单(c)与撤销/重做(u)的提示消息。
 vim.opt.formatoptions:remove({ "t", "c" }) -- 禁用自动换行(t)和文本注释自动换行(c)。
 vim.o.showtabline = 2
 vim.o.background = "dark"
