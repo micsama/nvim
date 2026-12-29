@@ -5,7 +5,7 @@
       "src": "https://github.com/kaymmm/bullets.nvim"
     },
     "codecompanion.nvim": {
-      "rev": "b42a68353ab6824418f13a9c4efeaf001b5c10f2",
+      "rev": "e4a7dd33519b6fc379f62fc16d794dbb9113e4db",
       "src": "https://github.com/olimorris/codecompanion.nvim"
     },
     "faster.nvim": {
@@ -13,7 +13,7 @@
       "src": "https://github.com/pteroctopus/faster.nvim"
     },
     "hlchunk.nvim": {
-      "rev": "7ed70ad9e0e46fb33fda1e483ec28d8de380d5e8",
+      "rev": "bca38dd7ff5e3ad06a8de7a3e72e0570fb23bca3",
       "src": "https://github.com/shellRaining/hlchunk.nvim"
     },
     "mason.nvim": {
@@ -21,7 +21,7 @@
       "src": "https://github.com/williamboman/mason.nvim"
     },
     "mini.nvim": {
-      "rev": "0ba9b9911720938f22d7c0bbdd6fd116888f6ddd",
+      "rev": "017e1379c5a2670f4556de5354c2b8598976cb5e",
       "src": "https://github.com/nvim-mini/mini.nvim"
     },
     "nvim": {
@@ -37,7 +37,7 @@
       "src": "https://github.com/rcarriga/nvim-notify"
     },
     "nvim-treesitter": {
-      "rev": "0ea9b65612c28ea189430686c57c37df9b0b9551",
+      "rev": "8ba77e79d8d734ac2184bfee0aaff397d3eb7f49",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
     },
     "nvim-treesitter-context": {
@@ -45,7 +45,7 @@
       "src": "https://github.com/nvim-treesitter/nvim-treesitter-context"
     },
     "nvim-ts-autotag": {
-      "rev": "6a80e5ad6976521105ef936690d9a2b97918e332",
+      "rev": "1d0a655cbb22cfd01d489bf95e990b40d075b477",
       "src": "https://github.com/windwp/nvim-ts-autotag"
     },
     "plenary.nvim": {
@@ -53,7 +53,7 @@
       "src": "https://github.com/nvim-lua/plenary.nvim"
     },
     "render-markdown.nvim": {
-      "rev": "d0eec75532054052517b493f70d9e804fb40a35c",
+      "rev": "980585a14875971b375d7736e1ac35152834fce0",
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
     },
     "sqlite.lua": {
@@ -69,7 +69,7 @@
       "src": "https://github.com/nvim-telescope/telescope.nvim"
     },
     "undotree": {
-      "rev": "6fa6b57cda8459e1e4b2ca34df702f55242f4e4d",
+      "rev": "4725ab781112592e8cf13e457d4c13a038c9ebd0",
       "src": "https://github.com/mbbill/undotree"
     },
     "which-key.nvim": {
