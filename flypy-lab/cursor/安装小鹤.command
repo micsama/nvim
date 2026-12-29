@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-target="$HOME/Library/Input Methods/FlyCursor.app"
+target="$HOME/Library/Input Methods/Xiaohe.app"
 codesign --verify --deep --strict FlyCursor.app
 mkdir -p "$HOME/Library/Input Methods"
 if [[ -e "$target" ]]; then
-  [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist")" == local.inputmethod.FlyCursor ]] || exit 2
+  [[ "$(plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist")" == local.inputmethod.Xiaohe ]] || exit 2
   if cmp -s "$target/Contents/Info.plist" FlyCursor.app/Contents/Info.plist &&
      cmp -s "$target/Contents/MacOS/FlyCursor" FlyCursor.app/Contents/MacOS/FlyCursor &&
      cmp -s "$target/Contents/Resources/syllables.bin" FlyCursor.app/Contents/Resources/syllables.bin; then
@@ -24,8 +24,13 @@ else
 fi
 codesign --verify --deep --strict "$target"
 if ./Register --enable; then
-  echo "已启用。在输入法菜单里选择「小鹤前文」。"
-else
-  echo "已安装。如果输入法菜单中没有「小鹤前文」，请在系统设置的「键盘 → 文本输入 → 编辑」中添加。"
-  exit 1
+  for attempt in {1..8}; do
+    if ./Register; then
+      echo "已启用。在输入法菜单里选择「小鹤前文」。"
+      exit 0
+    fi
+    sleep 0.3
+  done
 fi
+echo "已安装。请在系统设置的「键盘 → 文字输入 → 编辑」中添加「小鹤前文」。"
+exit 1

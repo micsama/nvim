@@ -15,8 +15,8 @@ python3 - "$out" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.CursorTrial',
-    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='3',
-    CFBundleShortVersionString='0.2.3',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
+    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='4',
+    CFBundleShortVersionString='0.2.4',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
@@ -32,12 +32,27 @@ python3 - "$server" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = plistlib.loads(Path('app/Info.plist').read_bytes())
-identifier = "local.inputmethod.FlyCursor"
+identifier = "local.inputmethod.Xiaohe"
 pl.update(CFBundleExecutable="FlyCursor", CFBundleIdentifier=identifier, TISInputSourceID=identifier,
           TICapsLockLanguageSwitchCapable=True,
-          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="3",CFBundleShortVersionString="0.2.3",
-          CFBundleName="小鹤前文",CFBundleDisplayName="小鹤前文")
-(Path(sys.argv[1])/"Info.plist").write_bytes(plistlib.dumps(pl))
+          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="4",CFBundleShortVersionString="0.2.4",
+          CFBundleName="小鹤",CFBundleDisplayName="小鹤")
+# Register one selectable Chinese mode. macOS owns the Latin input source.
+mode = identifier + ".Shuangpin"
+pl["ComponentInputModeDict"] = dict(
+    tsVisibleInputModeOrderedArrayKey=[mode],
+    tsInputModeListKey={mode: dict(
+        TISInputSourceID=mode, TISIntendedLanguage="zh-Hans",
+        tsInputModeIsVisibleKey=True, tsInputModeDefaultStateKey=True,
+        tsInputModePrimaryInScriptKey=True, tsInputModeScriptKey="smSimpChinese",
+        tsInputModeMenuIconFileKey=pl["tsInputMethodIconFileKey"],
+        tsInputModePaletteIconFileKey=pl["tsInputMethodIconFileKey"])})
+root = Path(sys.argv[1])
+(root/"Info.plist").write_bytes(plistlib.dumps(pl))
+for language in ("zh-Hans", "en"):
+    loc = root/"Resources"/(language + ".lproj")
+    loc.mkdir()
+    (loc/"InfoPlist.strings").write_text(f'"{mode}" = "小鹤前文";\n', encoding="utf-8")
 PY
 xcrun swiftc -O -parse-as-library -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" app/Icon.swift -o build/CursorIcon
 build/CursorIcon "$server/Resources/FlypyLab.tiff"
@@ -51,6 +66,7 @@ if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous"; fi
 mv "$stage/小鹤前文试打.app" "$dest"
 if [[ "${1:-}" == "--check" ]]; then
   [[ "$(plutil -extract TICapsLockLanguageSwitchCapable raw build/FlyCursor.app/Contents/Info.plist)" == true ]]
+  [[ "$(plutil -extract ComponentInputModeDict.tsVisibleInputModeOrderedArrayKey.0 raw build/FlyCursor.app/Contents/Info.plist)" == local.inputmethod.Xiaohe.Shuangpin ]]
   xcrun swiftc "${flags[@]}" "${common[@]}" cursor/Check.swift -o build/CursorCheck
   if [[ -x ../flytype/.venv/bin/python && -f ../flytype/data/corpus/lccc/test-016.tsv ]]; then
     (cd ../flytype && .venv/bin/python -m general.eval_cursor --replay) | build/CursorCheck "$dest/Contents/Resources" | tee results/cursor-native.txt

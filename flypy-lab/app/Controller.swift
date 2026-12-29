@@ -40,11 +40,7 @@ final class FlyInputController: IMKInputController {
     currentStyle = HostTheme.style(for: host)
   }
   private var noRange: NSRange { NSRange(location: NSNotFound, length: 0) }
-  #if CURSOR
-    override func recognizedEvents(_ sender: Any!) -> Int {
-      Int(NSEvent.EventTypeMask.keyDown.union([.flagsChanged, .leftMouseDown]).rawValue)
-    }
-  #endif
+  // Use the default IMK event mask. macOS handles Caps Lock and ends composition.
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     if IsSecureEventInputEnabled() {
       #if CURSOR
@@ -55,7 +51,7 @@ final class FlyInputController: IMKInputController {
       return false
     }
     #if CURSOR
-      if let event, leavingForLatin(event) || event.type == .leftMouseDown {
+      if let event, event.type == .leftMouseDown {
         commitComposition(sender)
         recent = RecentCommits()
         return false

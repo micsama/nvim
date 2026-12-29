@@ -1,12 +1,5 @@
 import AppKit
 
-// Commit once before the operating system handles the language change.
-// Some clients only deliver the first keyDown with Caps Lock already on.
-func leavingForLatin(_ event: NSEvent) -> Bool {
-  (event.type == .flagsChanged && event.keyCode == 57)
-    || (event.type == .keyDown && event.modifierFlags.contains(.capsLock))
-}
-
 // Returning nil means the application owns the event, including its keyboard shortcuts.
 func token(_ event: NSEvent) -> String? {
   guard event.type == .keyDown,

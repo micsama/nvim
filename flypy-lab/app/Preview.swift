@@ -12,6 +12,11 @@ final class TrialText: NSTextView {
   var skin = 0
   private let replacement = NSRange(location: NSNotFound, length: 0)
   #if CURSOR
+    // The standalone trial has no IMK deactivation callback.
+    private func leavingForLatin(_ event: NSEvent) -> Bool {
+      (event.type == .flagsChanged && event.keyCode == 57)
+        || (event.type == .keyDown && event.modifierFlags.contains(.capsLock))
+    }
     override func flagsChanged(with event: NSEvent) {
       if leavingForLatin(event) { finish() }
       super.flagsChanged(with: event)
