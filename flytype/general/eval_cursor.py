@@ -4,31 +4,33 @@ from collections import Counter, defaultdict
 import json
 import sys
 import numpy as np
-from general.eval import Predictor, direct, rows, ROOT, BASE
+from general.eval import Predictor, direct
+from general.prepare_data import ROOT, BASE
 
 
 def records():
-    for file in [
-        BASE.parent / "lccc/test-016.tsv",
-        BASE / "test-016.tsv",
-        ROOT / "data/eval-016.tsv",
-    ]:
-        for k, t, items in rows(file):
-            yield k, t, items[0]
+    for path in [BASE.parent / "lccc/test.tsv", BASE / "aligned.tsv"]:
+        for line in path.read_text().splitlines():
+            part, keys, text, *_ = line.split("\t")
+            if part == "test":
+                yield keys, text
+    for line in (ROOT / "data/cases.tsv").read_text().splitlines():
+        _, keys, text = line.split("\t")
+        yield keys, text
 
 
 def spans(inputs):
     rng = np.random.default_rng(72)
-    for k, t, _ in inputs:
+    for k, t in inputs:
         start = int(rng.integers(1, len(t)))
         end = int(rng.integers(start + 1, len(t) + 1))
         yield t[:start], k[2 * start : 2 * end], t[start:end]
 
 
-def replay():
-    p = Predictor("cursor-v2")
+def replay(checkpoint="cursor-v2"):
+    p = Predictor(checkpoint)
     cases = list(records())
-    for k, t, _ in cases:
+    for k, t in cases:
         print("full", "", k, direct(p.scores(k), 1)[0], t, sep="\t")
     for left, k, t in spans(cases):
         for label, keys in [("complete", k), ("partial", k[:-1])]:
@@ -70,18 +72,15 @@ def main():
     novel = unseen(tests)
     for left, k, t in tests:
         bylen[len(left)].append(left)
-    for k, t, old in cases:
+    for k, t in cases:
         res = report["full"]
         res["n"] += 1
         options = direct(p.scores(k))
-        res["app"] += old == t
         res["v1"] += direct(base.scores(k), 1) == [t]
         res["v2"] += options[:1] == [t]
         res["v2_top3"] += t in options[:3]
         res["v2_top9"] += t in options
-        res["gained"] += old != t and options[:1] == [t]
-        res["lost"] += old == t and options[:1] != [t]
-    for (left, k, t), (whole, _, _) in zip(tests, cases, strict=True):
+    for (left, k, t), (whole, _) in zip(tests, cases, strict=True):
         prev = bylen[len(left)]
         shuffled = prev.pop()
         for name, keys in [("complete", k), ("partial", k[:-1])]:
@@ -107,8 +106,9 @@ def main():
     ]
     out = json.dumps(report, indent=2)
     print(out)
-    (ROOT / "results/cursor-eval.json").write_text(out + "\n")
+    dest = ROOT / "results/cursor-eval.json"
+    dest.write_text(out + "\n")
 
 
 if __name__ == "__main__":
-    replay() if "--replay" in sys.argv else main()
+    replay(*sys.argv[2:]) if sys.argv[1:2] == ["--replay"] else main()

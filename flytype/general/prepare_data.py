@@ -127,7 +127,7 @@ def build():
         snapshot=hashlib.sha256((BASE / "aligned.tsv").read_bytes()).hexdigest(),
     )
     print(meta)
-    (ROOT / "results/general-data.json").write_text(json.dumps(meta, indent=2))
+    (BASE / "rebuild.json").write_text(json.dumps(meta, indent=2))
 
 
 if __name__ == "__main__":

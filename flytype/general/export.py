@@ -2,15 +2,24 @@
 
 import json
 import sys
+import argparse
 from pathlib import Path
 from array import array
 import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 
-cursor = "--cursor" in sys.argv
-folder = ROOT / "checkpoints" / ("cursor-v2" if cursor else "social-v1")
+parser = argparse.ArgumentParser()
+parser.add_argument("--cursor", action="store_true")
+parser.add_argument("--checkpoint", type=Path)
+parser.add_argument("--out", type=Path)
+parser.add_argument("--lattice",type=Path)
+args = parser.parse_args()
+cursor = args.cursor
+folder = args.checkpoint or ROOT / "checkpoints" / ("cursor-v2" if cursor else "social-v1")
 cfg = json.loads((folder / "config.json").read_text())
+if cfg.get("architecture")=="transformer":
+    parser.error("Transformer checkpoints currently support offline evaluation only")
 # The two bundled checkpoints contain only FP16, little-endian tensors.
 # Keep a clean macOS checkout buildable without the training environment.
 blob = (folder / "encoder.safetensors").read_bytes()
@@ -20,32 +29,62 @@ header = json.loads(blob[8:start])
 
 def write_tensor(key, file):
     tensor = header[key]
-    assert tensor["dtype"] == "F16" and sys.byteorder == "little"
+    assert sys.byteorder == "little"
     a, b = tensor["data_offsets"]
+    if tensor["dtype"] == "F32":
+        file.write(blob[start + a : start + b])
+        return
+    assert tensor["dtype"] == "F16"
     values = struct.iter_unpack("<e", memoryview(blob)[start + a : start + b])
     array("f", (x for (x,) in values)).tofile(file)
 
 
-assert (
-    len(cfg["table"]) == 404
-    and cfg["nclasses"] == 5113
-    and cfg["width"] == 128
-    and cfg["dilation"] == [1, 1, 2, 4]
-)
-out = ROOT.parent / "flypy-lab/models" / ("cursor" if cursor else "social")
+out = args.out or ROOT.parent / "flypy-lab/models" / ("cursor" if cursor else "social")
 out.mkdir(exist_ok=True, parents=True)
-with (out / "syllables.bin").open("wb") as f:
+stem = "script" if "alphabet" in cfg else "syllables"
+with (out / (stem+".bin")).open("wb") as f:
     write_tensor("embed.weight", f)
-    for i in range(4):
+    for i in range(len(cfg["dilation"])):
         for part in ["mix", "norm"]:
             for tensor in ["weight", "bias"]:
                 write_tensor(f"{part}.{i}.{tensor}", f)
+    if "transformer" in cfg:
+        tc = cfg["transformer"]
+        def affine(name):
+            write_tensor(name+".weight", f)
+            write_tensor(name+".bias", f)
+        affine("up")
+        for i in range(tc["layers"]):
+            prefix = f"blocks.layers.{i}."
+            affine(prefix+"ln1")
+            for name in ("query","key","value"):
+                write_tensor(prefix+"attention."+name+"_proj.weight", f)
+            f.write(bytes(3*tc["width"]*4))
+            write_tensor(prefix+"attention.out_proj.weight", f)
+            f.write(bytes(tc["width"]*4))
+            for name in ("ln2","linear1","linear2"):
+                affine(prefix+name)
+        affine("blocks.ln")
+        affine("down")
+    if stem=="script" and cfg["heads"]:
+        for part in ("qkv", "project", "final_norm"):
+            for tensor in ("weight", "bias"):
+                write_tensor(f"{part}.{tensor}", f)
     for key in ["head.weight", "head.bias"]:
         write_tensor(key, f)
-    assert f.tell() == (1547257 if cursor else 909433) * 4
+if stem == "script":
+    (out / "script.json").write_text(json.dumps(cfg))
+    sys.exit()
 rows = list(cfg["table"].items())
 if cursor:
     assert list(cfg["table"]) == sorted(cfg["table"])
-    rows.extend((k, "") for k in cfg["initials"])
-    rows.extend((c, "") for c in cfg["context_chars"])
+    rows = dict(cfg, table=rows, checkpoint=folder.resolve().name)
+if args.lattice:
+    import numpy as np
+    meta = json.loads((args.lattice/"config.json").read_text())
+    assert meta["base"] == folder.name
+    rows.update(checkpoint=args.lattice.name, rank=meta["rank"], topK=meta["k"])
+    with np.load(args.lattice/"edges.npz") as edges, (out/"edges.bin").open("wb") as fp:
+        for key in ("left","right","before","after"):
+            edges[key].astype("<f4").tofile(fp)
 (out / "syllables.json").write_text(json.dumps(rows, ensure_ascii=False))

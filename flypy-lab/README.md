@@ -1,8 +1,12 @@
-# 小鹤前文 0.2.4
+# 小鹤前文 0.2.6
 
 Apple Silicon 上的 macOS 双拼输入法。Swift + InputMethodKit，使用本地 cursor-v2 和基础汉字码表。运行不联网。当前单独维护的训练工程在相邻的 [flytype](../flytype/general/README.md)。
 
 [任务与验收](TASKS.md) · [试打窗口](results/cursor-trial.png) · [候选窗](results/cursor-row.png) · [展开](results/cursor-expanded.png)
+
+## 试打和对比
+
+按[迁移与训练](../flytype/general/README.md#迁移与训练)生成本地权重后，在 flypy-lab 执行 `bash build-mixed.sh`。打开 build/小鹤混输试打.app，切到 ABC，组字时可以点击切换模型。数字 1–9 选词，Option 加数字输入字面数字。联合解码只替换完整双拼的首选，半码和单字沿用基础模型。三组候选写入本机 comparison.jsonl，可暂停。系统输入法单独记录 ime.jsonl。
 
 ## 从源码使用
 
@@ -36,7 +40,7 @@ build/SwitchCheck
 
 ## 按键
 
-自绘候选窗按 18 点字体的实际宽度排版。带翻页按钮时目标宽度为 644 点，单字每行最多 9 项，三字词约 6 项，四字词约 5 项。混排按剩余空间计算。展开和翻页沿用首行列数，按屏幕上标出的数字选词。少量候选会自然收窄。系统候选窗由 macOS 排版。
+自绘候选窗按 19 点字体的实际宽度排版。带翻页按钮时目标宽度为 644 点，单字每行最多 9 项，三字词约 6 项，四字词约 5 项。混排按剩余空间计算。展开和翻页沿用首行列数，按屏幕上标出的数字选词。少量候选会自然收窄。系统候选窗由 macOS 排版。
 
 系统版使用 macOS 的 [Caps Lock 切换输入法](https://support.apple.com/zh-cn/guide/chinese-input-method/cim119a8d473/mac)。在「系统设置 → 键盘 → 文字输入 → 编辑」中开启「使用大写锁定键切换‘ABC’输入法」。轻按切到 ABC，再按切回，长按锁定大写。切走时保留已选的汉字，剩余字母按原大小写上屏。
 
@@ -70,3 +74,9 @@ build/SwitchCheck
 按上面的切换测试编译 SwitchCheck。系统版开启本机反馈时，运行 `build/SwitchCheck --profile`，保持测试窗口前台。它切到 ABC 再切回小鹤，在自己的文本框中输入 18 轮 `womfmktmzdquba`，每键处理后等待 50 ms，每轮按 Esc 取消，不测确认上屏。结束后查看 `~/Library/Application Support/FlypyLab/Feedback/timing.json` 的更新时间和内容。每 128 个处理键覆盖一次，最后一个完整批次用于比较。
 
 各数组依次为 P50、P95、P99，单位毫秒。engine 包含测宽 measure，marked 包含组字 preedit 和提交 insert。未发生的步骤记 0，不能用全部按键的 insert 分位数推断单次上屏耗时。total 不含异步绘制和屏幕刷新。试打程序的 --smoke 单独报告候选窗 draw 回调，仍不等于按键到显示的延迟。
+
+## Nerd Font 图标
+
+安装兼容字体后，直接输入完整英文名，按 2 选图标。忽略大小写，保留原首选，回车仍可提交原文。只匹配未分段的完整按键。映射在 app/Symbols.swift，图标不参与模型训练。自绘候选窗也使用字体中的上下箭头，缺字时使用原有线条。
+
+支持 git、github、lua、nvim、neovim、vim、terminal、python、rust、docker、apple、linux、folder、file、code、bug、star。图标是私用区字符，目标编辑器也需要兼容字体才能正常显示。

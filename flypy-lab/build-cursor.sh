@@ -2,7 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-python3 ../flytype/general/export.py --cursor
+checkpoint=$(cd "${CHECKPOINT:-../flytype/checkpoints/cursor-v2}" && pwd)
+python3 ../flytype/general/export.py --cursor --checkpoint "$checkpoint"
 cp cursor/assets/{readings.json,pypinyin-LICENSE} build/
 xcrun clang -fobjc-arc -O2 -Wall app/Register.m -framework Carbon -framework Cocoa -o build/Register
 cp app/安装小鹤.command build/
@@ -15,13 +16,13 @@ python3 - "$out" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.CursorTrial',
-    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='4',
-    CFBundleShortVersionString='0.2.4',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
+    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='6',
+    CFBundleShortVersionString='0.2.6',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Cursor.o
-common=(cursor/{Model,CursorEngine,Feedback,Timing}.swift app/{Composition,Event}.swift build/Cursor.o)
+common=(cursor/{Model,CursorEngine,Feedback,Timing}.swift app/{Composition,Event,Symbols}.swift build/Cursor.o)
 xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
@@ -35,7 +36,7 @@ pl = plistlib.loads(Path('app/Info.plist').read_bytes())
 identifier = "local.inputmethod.Xiaohe"
 pl.update(CFBundleExecutable="FlyCursor", CFBundleIdentifier=identifier, TISInputSourceID=identifier,
           TICapsLockLanguageSwitchCapable=True,
-          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="4",CFBundleShortVersionString="0.2.4",
+          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="6",CFBundleShortVersionString="0.2.6",
           CFBundleName="小鹤",CFBundleDisplayName="小鹤")
 # Register one selectable Chinese mode. macOS owns the Latin input source.
 mode = identifier + ".Shuangpin"
@@ -68,8 +69,12 @@ if [[ "${1:-}" == "--check" ]]; then
   [[ "$(plutil -extract TICapsLockLanguageSwitchCapable raw build/FlyCursor.app/Contents/Info.plist)" == true ]]
   [[ "$(plutil -extract ComponentInputModeDict.tsVisibleInputModeOrderedArrayKey.0 raw build/FlyCursor.app/Contents/Info.plist)" == local.inputmethod.Xiaohe.Shuangpin ]]
   xcrun swiftc "${flags[@]}" "${common[@]}" cursor/Check.swift -o build/CursorCheck
-  if [[ -x ../flytype/.venv/bin/python && -f ../flytype/data/corpus/lccc/test-016.tsv ]]; then
-    (cd ../flytype && .venv/bin/python -m general.eval_cursor --replay) | build/CursorCheck "$dest/Contents/Resources" | tee results/cursor-native.txt
+  result=results/cursor-native.txt
+  if [[ "${checkpoint##*/}" != cursor-v2 ]]; then
+    result=build/variant-check.txt
+  fi
+  if [[ -x ../flytype/.venv/bin/python && -f ../flytype/data/corpus/lccc/test.tsv ]]; then
+    (cd ../flytype && .venv/bin/python -m general.eval_cursor --replay "$checkpoint") | build/CursorCheck "$dest/Contents/Resources" | tee "$result"
   else
     build/CursorCheck "$dest/Contents/Resources" < /dev/null
   fi

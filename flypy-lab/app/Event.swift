@@ -2,6 +2,13 @@ import AppKit
 
 // Returning nil means the application owns the event, including its keyboard shortcuts.
 func token(_ event: NSEvent) -> String? {
+  #if MIXED
+  if event.type == .keyDown,
+     event.modifierFlags.intersection([.command,.control,.option,.shift,.capsLock]) == [.option],
+     let digit = event.charactersIgnoringModifiers, digit.utf8.count == 1, Int(digit) != nil {
+    return "literal-" + digit
+  }
+  #endif
   guard event.type == .keyDown,
     event.modifierFlags.intersection([.command, .control, .option, .capsLock]).isEmpty
   else { return nil }
@@ -25,7 +32,7 @@ func token(_ event: NSEvent) -> String? {
 final class CursorContext {
   private var retryAt: TimeInterval = 0
   func read(
-    for key: String, composing: Bool, secure: Bool, selection: () -> NSRange,
+    for key: String, composing: Bool, secure: Bool, limit: Int, selection: () -> NSRange,
     substring: (NSRange) -> NSAttributedString?
   ) -> String? {
     guard !composing, key.utf8.count == 1, let c = key.first,
@@ -43,10 +50,10 @@ final class CursorContext {
       return nil
     }
     guard range.location > 0, range.length == 0 else { return "" }
-    let n = min(40, range.location)
+    let n = min(limit * 2, range.location)
     let request = NSRange(location: range.location - n, length: n)
     guard let result = substring(request), result.length == n else { return nil }
-    let suffix = result.string.reversed().prefix { !$0.isNewline }.prefix(20)
+    let suffix = result.string.reversed().prefix { !$0.isNewline }.prefix(limit)
     return String(suffix.reversed())
   }
 }
@@ -91,8 +98,8 @@ struct RecentCommits {
     }
     return text
   }
-  mutating func note(_ word: String) {
-    text = String((text + word).suffix(8))
+  mutating func note(_ word: String, limit: Int) {
+    text = String((text + word).suffix(limit))
     time = ProcessInfo.processInfo.systemUptime
   }
   mutating func pass(_ key: String) {

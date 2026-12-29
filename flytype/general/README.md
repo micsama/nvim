@@ -21,7 +21,7 @@
 | 完整键码 | 51.50% | 68.96% | 70.52% |
 | 最后少一键 | 22.47% | 40.86% | 43.29% |
 
-从头打原句的首选完全正确率为 47.70%，0.1.6 为 48.69%。[窗口按键测试](../../flypy-lab/results/cursor-smoke.txt)记录连续合成按键从调用 keyDown 到返回的耗时，不含屏幕显示等待。整句排序实验使用开发集，独立于应用权重，见[训练目标对照](../results/cursor-objective.json)。
+从头打原句的首选完全正确率为 47.70%。[窗口按键测试](../../flypy-lab/results/cursor-smoke.txt)记录连续合成按键从调用 keyDown 到返回的耗时，不含屏幕显示等待。整句排序实验使用开发集，独立于应用权重，见[训练目标对照](../results/cursor-objective.json)。
 
 在 flytype 目录复现，需已有公开语料快照和 social-v1。
 
@@ -37,7 +37,6 @@ bash ../flypy-lab/build-cursor.sh --check
 
 - [LCCC-base](https://huggingface.co/datasets/thu-coai/lccc) 来自 Huang 等人的[微博对话项目](https://github.com/thu-coai/CDial-GPT)。本次用训练首分片开头的 132,000 组对话，提取 242,437 条纯中文训练片段。中英数字混输另存 16,119 条，尚未用于这个全码模型。保留对话编号和轮次。验证和测试取官方分别留出的回复各 1,500 条，按键码去重。是历史清洗数据，不代表实时网络用语。原始样本保存在 data/corpus/lccc，训练分片使用版本 81d998c10513b24cd560be3448d693e80d753fdc 的 base/lccc-train-00000-of-00002.parquet 前 16 MiB 和尾部 2 MiB 的元数据，只读取完整行组。见[分组与摘要](../results/social-data.json)。
 - [Tatoeba 普通话例句](https://tatoeba.org/zh-cn/downloads)，[作者](contributors.txt)，CC BY 2.0 FR。转简体、切句、转码，保留 77,789 条训练例句。MDN contributors 中文 JavaScript 文档提取 3,647 个训练片段，每轮采样三次，[出处](../data/sources.tsv)，CC BY-SA 2.5。对照模型 context-v1 只用这两类。两次训练数据量和字表也不同，改善不能全部归因于文体。
-- 0.1.6 对照评测均为空前文、自动转音、无错键的整句回放。多音字可能标错。原首选均保留在首页。技术组 96 句首选总分持平，修对和误改各 7 句。
 
 ## 本地开发
 
@@ -51,8 +50,96 @@ bash general/build-inbox.sh
 .venv/bin/python -m general.train --personal
 # 从已有快照复现公开模型
 .venv/bin/python -m general.train --social
-.venv/bin/python -m general.eval
 .venv/bin/python -m general.train --cursor
 .venv/bin/python -m general.eval_cursor
 .venv/bin/python -m general.export --cursor
 ```
+
+## 两阶段扩容实验
+
+在 flytype 目录用已有的原始语料和 extra.tsv、more.tsv、tech/train.jsonl 运行。
+
+```sh
+.venv/bin/python -m general.poetry
+.venv/bin/python -m general.train --experiment staged
+for stage in pretrain posttrain; do
+  .venv/bin/python -m general.regression "$PWD/private/cursor-staged/$stage"
+done
+```
+
+general.poetry 读取本机固定版本的 chinese-poetry 压缩包，遍历全唐诗、宋诗和宋词，使用 macOS Foundation 转简体。逐条保留可编码的 2 至 24 字诗句、作者和题名，按文本去重，记录首次出现的文件与作品序号。自动注音仍可能错读多音字。保留原始压缩包以便重新处理。
+
+staged 从 cursor-v2 按标签迁移到 256 宽模型。先训练一轮完整扩充集合，再降低学习率，用过滤短句、连续重复字和部分推广语的现代对话、技术资料、成语和诗词词条训练两轮。主训练集沿用原有 MDN 重复采样，条数按训练行统计。后训练集按来源和规则筛选，未逐句人工确认。两阶段均用开发集选权重，保存在 private/cursor-staged 下。个人日志仅用于本机回放。
+
+## 独立混输试打
+
+先准备 cursor-expanded、下节两个 global 模型和各来源快照，再从 flytype 运行以下命令。
+
+```sh
+.venv/bin/python -m general.expand --mixed-script
+.venv/bin/python -m general.mixed
+.venv/bin/python -m general.script_model --architecture attention
+.venv/bin/python -m general.script_model --architecture technical
+.venv/bin/python -m general.decode_mixed --architecture technical --split test woysGitHub woys16ms
+bash ../flypy-lab/build-mixed.sh
+open ../flypy-lab/build/小鹤混输试打.app
+```
+
+切到 ABC 后在窗口中按键。组字时按 1–9 选择候选，按住 Option 加数字输入版本号中的数字，空格上屏。未组字时普通数字直接交给编辑器。英文大小写按键保留，英文、完整音节和末尾半音节按模型打分选路径，全小写混输也可排首位。版本号中的句点和连字符可接在数字后面。混输试打不注册系统输入源。窗口顶部可在组字时切换当前版、小型版和大型版，保留已有按键。三者共用 technical 混输模型。
+
+窗口中的日志开关控制本机明文文件 `~/Library/Application Support/FlypyLab/Feedback/comparison.jsonl`。仅在选词、空格或标点确认时保存按键、最多八字上文、三个模型在同一完整键串下的前三候选、模型切换顺序、最后一次选择的排名与上屏文字。取消和回车原文不记录，关闭记录后不会补写之前的内容。选过前缀时，整串候选与末段排名含义不同。可用 `.venv/bin/python -m general.comparison` 查看分歧统计。空格接受不当作正确答案。
+
+独立边界模型给每个键预测汉字首键、汉字尾键或原样复制。按有效双拼组合解码后，中文段用选中的主模型分别预测。测试集按 LCCC 原划分，键串去重。离线评测统计边界和混合路径整句命中。输入保留英文原始大小写，合成数据覆盖版本号的句点和连字符，测试结果不代表真实连续打字准确率。
+
+训练与回放可用 --architecture 选择模型。conv 为卷积对照，attention 为卷积加全局自注意力，transformer 为三层双向编码器。独立试打窗口使用 technical，从 attention 继续训练，加入通用版本号和单位的合成样本。训练时随机截去最后一个中文音节的尾键，让半音节与原样复制通过模型分数竞争。评测时 false_partial 统计中文测试句去掉尾键后被识别出英文的句数。
+
+## 中文主模型的全局上下文实验
+
+从同一个 cursor-wide 初始化，在 256 宽卷积表示上增加残差分支。分支由输入投影、四层双向 Transformer 编码器和输出投影组成。global-small 的分支宽度为 256，global-large 为 512。两版每头 64 维，前馈层宽度为分支宽度的三倍。主模型继续训练一轮，沿用 wide 的数据、键码表和字表。支持离线回放及独立试打窗口。
+
+```sh
+.venv/bin/python -m general.train --experiment global-large
+.venv/bin/python -m general.train --experiment global-small
+.venv/bin/python -m general.staged_eval private/cursor-{wide,global-small,global-large}
+```
+
+最后一条命令依赖本机已冻结的个人复核样本。个人样本不用于训练。比较大小应使用两个 global 版本，wide 未额外训练这一轮，不能单独据此归因架构差异。
+
+### 小型 Transformer 混合续训
+
+在生成 extra.tsv、more.tsv、tech/train.jsonl、poetry.tsv 和 cursor-global-small 后运行
+
+```sh
+.venv/bin/python -m general.balanced
+.venv/bin/python -m general.train --experiment balanced
+.venv/bin/python -m general.staged_eval private/cursor-balanced
+```
+
+固定小型模型的字表和结构。原有 595254 条训练记录每轮混入 V2EX 标题及正文 16 万、MDN 技术片段 9 万和诗词 10 万。新增文本按来源记录，按文本去重，排除预留的双拼码。续训三轮，学习率依次为 8e-5、5e-5、2.5e-5，按开发集损失保存最佳权重。个人回放仅用于评测。staged_eval 的 seen-poetry 取自整个诗词库，仅部分进入本实验，不能视为全部见过或独立测试。
+
+### Transformer 与整句联合解码
+
+运行 `.venv/bin/python -m general.lattice`，再运行 `.venv/bin/python -m general.lattice --test`。默认冻结 cursor-balanced，传入 `--base wide` 可对照卷积模型。两个实验使用各自编码器的原训练集，评价解码收益时只比较同一编码器前后。
+
+每个音节取 8 个字，句子得分为 Transformer 逐字分数之和加上每对相邻字的左右向量内积。训练时保证正确字在候选内，在候选图上用前向算法计算条件负对数似然。推理时用 Viterbi 搜索最高分路径。加 `--gated` 从静态转移继续训练。相邻 Transformer 隐藏状态预测 32 维门控向量，逐维调节左右向量乘积。3128 条公开整句首选从 1461 提升到 1572（静态）和 1598（动态）。动态版原生首选与 Python 一致。
+
+## 迁移与训练
+
+在 flytype 目录运行。旧机使用 `.venv/bin/python -m general.transfer_data pack private/transfer.zip --feedback`，将生成的文件单独安全传到新 Mac。压缩包未加密，包含输入内容，勿上传仓库。省略 --feedback 可仅迁移训练数据。两台机器需使用相同版本的 data/training.sha256。
+
+```sh
+set -e
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m general.transfer_data restore private/transfer.zip --feedback
+for model in wide global-small balanced global-large; do
+  python -m general.train --experiment "$model"
+done
+python -m general.lattice
+python -m general.lattice --gated
+python -m general.script_model --architecture attention
+python -m general.script_model --architecture technical
+```
+
+以上从仓库已有的 cursor-v2 初始化，重新训练。大模型追加三轮使用 `python -m general.train --experiment balanced-large`。压缩包只含主模型及混输训练所需的处理后数据、划分和可选日志，不含模型、优化器、原始语料、人工评审衍生文件。日志恢复到 private/feedback，使用 `FLY_FEEDBACK=private/feedback python -m general.comparison` 可查看试打统计。训练不读该目录。

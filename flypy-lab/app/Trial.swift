@@ -19,6 +19,109 @@ import AppKit
         else { smokeFailure("test event") }
         edit.keyDown(with: event)
       }
+      #if MIXED
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let log = FeedbackLog(folder: folder, name: "test")
+      defer { try? FileManager.default.removeItem(at: folder) }
+      engine.comparisonLog = log
+      guard let control = window.window.contentView?.subviews.compactMap({ $0 as? NSSegmentedControl }).first else {
+        smokeFailure("model selector")
+      }
+      func typeMixed(_ raw: String) {
+        for c in raw { press(String(c), 0, c.isNumber ? [.option] : []) }
+      }
+      typeMixed("woysqwen3.5-9b")
+      for index in [1,2,0] {
+        control.selectedSegment = index
+        window.changeModel(control)
+        smokeCheck(engine.frame.raw == "woysqwen3.5-9b" && edit.hasMarkedText())
+        print("model",engine.currentModel,engine.frame.items[0].text)
+      }
+      press(" ",49)
+      log.enabled = false
+      for c in "nihc" { press(String(c)) }
+      press(" ",49)
+      log.flush()
+      let lines = try! Data(contentsOf: log.file).split(separator: 10)
+      let decoder = JSONDecoder()
+      decoder.dateDecodingStrategy = .iso8601
+      let event = try! decoder.decode(CursorEngine.Comparison.self, from: Data(lines[0]))
+      smokeCheck(lines.count == 1 && event.candidates.count == 3 && event.switches.count == 4)
+      smokeCheck(event.committed == "我用qwen3.5-9b" && event.keys == "woysqwen3.5-9b")
+      print("PASS comparison, live switching, local log and pause")
+      for model in [1,2,0] {
+        control.selectedSegment = model
+        window.changeModel(control)
+        for n in 1...9 {
+          edit.string = ""
+          edit.setSelectedRange(NSRange(location: 0, length: 0))
+          typeMixed("ui")
+          smokeCheck(engine.frame.items.count >= n)
+          let expected = engine.frame.items[n-1].text
+          press(String(n))
+          smokeCheck(!edit.hasMarkedText() && edit.string == expected, "number " + String(n))
+        }
+      }
+      for raw in ["nihc","woysgithub","woysqwen3.5-9b"] {
+        edit.string = ""
+        edit.setSelectedRange(NSRange(location: 0, length: 0))
+        typeMixed(raw)
+        let expected = engine.frame.items[0].text
+        press("1")
+        smokeCheck(!edit.hasMarkedText() && edit.string == expected, raw)
+      }
+      edit.string = ""
+      edit.setSelectedRange(NSRange(location: 0, length: 0))
+      typeMixed("ui")
+      press("", 48)
+      let paged = engine.frame.items[1].text
+      press("2")
+      smokeCheck(edit.string == paged && !edit.hasMarkedText(), "expanded selection")
+      smokeCheck(!engine.handle("1").handled)
+      print("PASS 1-9 on all models, expanded page, idle digits and mixed choices")
+      for (raw, expected) in [("woysGitHub","我用GitHub"),("woysQwen3.5-9B","我用Qwen3.5-9B"),
+                              ("vegeAPI","这个API"),("niGitHubhc","你GitHub好"),("woys16ms","我用16ms"),
+                              ("woysqwen3.5-9b","我用qwen3.5-9b"),("16gb","16gb"),
+                              ("woysgithub","我用github"),("vegeapi","这个api"),
+                              ("nigithubhc","你github好"),("woyspython","我用python"),
+                              ("woysmacbook","我用macbook"),("nihc","你好")] {
+        edit.string = ""
+        edit.setSelectedRange(NSRange(location: 0, length: 0))
+        typeMixed(raw)
+        smokeCheck(engine.frame.items.first?.text == expected, "first candidate " + raw)
+        press("x")
+        press("", 51)
+        press(" ", 49)
+        smokeCheck(edit.string == expected, raw + " -> " + edit.string)
+        print("PASS", raw, edit.string)
+      }
+      edit.string = ""
+      edit.setSelectedRange(NSRange(location: 0, length: 0))
+      for c in "nihcm" { press(String(c)) }
+      smokeCheck(engine.frame.items.first?.text.allSatisfy { $0.isIdeograph } == true, "partial")
+      press("", 53)
+      #else
+      for c in "gi" { press(String(c)) }
+      smokeCheck(!engine.frame.items.contains(where: { $0.isSymbol }))
+      press("t")
+      if NerdSymbols.font != nil {
+        smokeCheck(engine.frame.items[1].text == "\u{e702}", "git in second position")
+        do { try edit.list.snapshot(to: "results/cursor-icons.png") }
+        catch { smokeFailure(error.localizedDescription) }
+        press("x")
+        smokeCheck(!engine.frame.items.contains(where: { $0.isSymbol }))
+        press("", 51)
+        press("2")
+        smokeCheck(edit.string == "\u{e702}", "git symbol")
+        for c in "lua" { press(String(c)) }
+        press("2")
+        smokeCheck(edit.string.hasSuffix("\u{e620}"), "lua symbol")
+        print("PASS  exact Nerd Font matches, backspace and second candidate")
+      } else {
+        smokeCheck(!engine.frame.items.contains(where: { $0.isSymbol }))
+        press("", 53)
+        print("PASS  no Nerd Font, standard arrows")
+      }
       for (left, want) in [("如", "果"), ("通", "过")] {
         edit.string = "🪶" + left + "右边"
         edit.setSelectedRange(NSRange(location: 3, length: 0))
@@ -133,6 +236,7 @@ import AppKit
       print(
         "PASS  AppKit caret, half syllable, commit, punctuation, partial choice, expand, cancel, literal"
       )
+      #endif
       return
     }
     app.setActivationPolicy(.regular)

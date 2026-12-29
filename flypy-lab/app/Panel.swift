@@ -137,9 +137,12 @@ private final class StripView: NSView {
         ctx.restoreGState()
       }
       let c = NSColor(cgColor: rgb(focused ? skin.active : skin.text)) ?? .labelColor
+      let face = !items[i].isSymbol ? font : (NerdSymbols.font ?? font)
+      let symbol = items[i].isSymbol
       (items[i].text as NSString).draw(
-        in: NSRect(x: cell.minX + 22, y: cell.minY + 4, width: max(0, cell.width - 24), height: 25),
-        withAttributes: [.font: font, .foregroundColor: c, .paragraphStyle: para])
+        in: NSRect(x: cell.minX + 22, y: cell.minY + (symbol ? 2 : 4),
+                   width: max(0, cell.width - 24), height: symbol ? 30 : 25),
+        withAttributes: [.font: face, .foregroundColor: c, .paragraphStyle: para])
     }
     if let first = arrows.first {
       pill(
@@ -153,6 +156,18 @@ private final class StripView: NSView {
       let d: CGFloat = up ? 2.2 : -2.2
       ctx.saveGState()
       ctx.setAlpha(up || state.hasNext ? 1 : 0.25)
+      let glyph: Unicode.Scalar = up ? "\u{f077}" : "\u{f078}"
+      if let face = NerdSymbols.font, face.coveredCharacterSet.contains(glyph) {
+        let attrs: [NSAttributedString.Key: Any] = [
+          .font: NSFontManager.shared.convert(face, toSize: 14),
+          .foregroundColor: NSColor(cgColor: rgb(skin.muted)) ?? .secondaryLabelColor,
+        ]
+        let icon = String(glyph) as NSString
+        let size = icon.size(withAttributes: attrs)
+        icon.draw(at: NSPoint(x: x - size.width / 2, y: y - size.height / 2), withAttributes: attrs)
+        ctx.restoreGState()
+        continue
+      }
       ctx.setStrokeColor(rgb(skin.muted))
       ctx.setLineWidth(1.8)
       ctx.setLineCap(.round)

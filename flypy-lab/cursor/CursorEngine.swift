@@ -2,11 +2,56 @@ import Foundation
 
 /// An entry consumes either the whole active span or one syllable.
 final class CursorEngine: ConversionEngine {
-  private let model: CursorModel
+  private var model: CursorModel
+  var contextLength: Int { model.contextLength }
   private let feedback: FeedbackSession?
   private static let shared = Bundle.main.resourceURL.flatMap { try? CursorModel(at: $0) }
+  #if MIXED
+  private let script = Bundle.main.resourceURL.flatMap { try? ScriptModel(at: $0) }
+  private lazy var models: [CursorModel] = {
+    guard let root = Bundle.main.resourceURL else { return [] }
+    return [model] + ["gated","global-large"].compactMap {
+      try? CursorModel(at: root.appendingPathComponent($0))
+    }
+  }()
+  var comparisonLog = FeedbackLog.live
+  private var switches: [String] = []
+  private var logRevision: Int?
+  var currentModel: String { model.checkpoint }
+  var modelCount: Int { models.count }
+
+  func switchModel(_ index: Int) {
+    model = models[index]
+    if frame.composing {
+      switches.append(model.checkpoint)
+      _ = refresh()
+    }
+  }
+
+  struct Comparison: Codable {
+    let id: UUID
+    let time: Date
+    let left, keys, model, action, committed: String
+    let switches: [String]
+    let candidates: [String:[String]]
+    let rank: Int
+  }
+
+  private func record(_ text: String, action: String, rank: Int) {
+    guard let log = comparisonLog, log.enabled, log.revision == logRevision else { return }
+    let keys = chosenKeys + pending
+    let outputs = Dictionary(uniqueKeysWithValues: models.map { net in
+      let entries = candidates(keys, left: prefix, model: net, whole: true)
+      return (net.checkpoint, entries.prefix(3).map(\.text))
+    })
+    log.append(Comparison(id: UUID(), time: Date(), left: String(prefix.suffix(contextLength)),
+      keys: keys, model: model.checkpoint, action: action, committed: text,
+      switches: switches, candidates: outputs, rank: rank))
+  }
+  #endif
   private var prefix = ""
   private var chosen = ""
+  private var chosenKeys = ""
   private var pending = ""
   private var pool: [Entry] = []
   private(set) var frame = Frame()
@@ -14,7 +59,7 @@ final class CursorEngine: ConversionEngine {
   init?(root: URL? = nil, log: FeedbackLog? = nil) {
     let net = root.map { try? CursorModel(at: $0) } ?? Self.shared
     guard let net else { return nil }
-    feedback = log.map(FeedbackSession.init)
+    feedback = log.map { FeedbackSession($0, model: net.checkpoint) }
     model = net
   }
   func setCaretPrefix(_ text: String?) {
@@ -25,8 +70,13 @@ final class CursorEngine: ConversionEngine {
     resetFrame()
   }
   private func resetFrame() {
+    #if MIXED
+    switches = []
+    logRevision = nil
+    #endif
     prefix = ""
     chosen = ""
+    chosenKeys = ""
     pending = ""
     pool = []
     frame = Frame()
@@ -44,10 +94,18 @@ final class CursorEngine: ConversionEngine {
   private func refresh() -> Effect {
     if pending.isEmpty { return commit(chosen) }
     frame = Frame(raw: pending, marked: chosen + pending)
+    pool = candidates(pending, left: prefix + chosen, model: model, whole: chosen.isEmpty)
+    let measureStart = KeyTiming.now()
+    frame.fit(pool)
+    KeyTiming.sample.measure = KeyTiming.ms(measureStart)
+    show(0, expanded: false)
+    return Effect()
+  }
+  private func candidates(_ pending: String, left: String, model: CursorModel, whole: Bool) -> [Entry] {
     let keys = pending.lowercased()
-    let (sentences, first) = model.decode(keys, left: prefix + chosen)
+    let (sentences, first) = model.decode(keys, left: left)
     let complete = sentences.map { Entry(text: $0, engineIndex: pending.count) }
-    pool = Array(complete.prefix(5))
+    var pool = Array(complete.prefix(5))
     let code = String(keys.prefix(2))
     var seen = Set(first)
     for text in first {
@@ -64,16 +122,29 @@ final class CursorEngine: ConversionEngine {
     pool.insert(
       raw,
       at: sentences.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
-    let measureStart = KeyTiming.now()
-    frame.fit(pool)
-    KeyTiming.sample.measure = KeyTiming.ms(measureStart)
-    show(0, expanded: false)
-    return Effect()
+    #if MIXED
+    if let text = script?.candidate(pending, left: left, model: model) {
+      let entry = Entry(text: text, engineIndex: pending.count)
+      pool.removeAll { $0 == entry }
+      pool.insert(entry, at: 0)
+    }
+    #endif
+    if whole, let icon = NerdSymbols.match(keys) {
+      pool.insert(icon, at: 1)
+    }
+    return pool
   }
   private func choose(_ entry: Entry, rank: Int, action: String) -> Effect {
+    #if MIXED
+    if entry.engineIndex == pending.count {
+      record(chosen + entry.text, action: action, rank: rank)
+    }
+    #endif
+    if entry.isSymbol { return commit(entry.text) }
     feedback?.pick(
       context: model.modelContext(prefix + chosen), keys: pending, entry: entry, rank: rank,
       pool: pool)
+    chosenKeys += pending.prefix(entry.engineIndex)
     chosen += entry.text
     pending.removeFirst(entry.engineIndex)
     if pending.isEmpty {
@@ -98,6 +169,20 @@ final class CursorEngine: ConversionEngine {
   }
   private let punctuation = [",": "，", ".": "。", "?": "？", "!": "！", ";": "；", ":": "："]
   func handle(_ key: String) -> Effect {
+    #if MIXED
+    if !frame.composing, let log = comparisonLog {
+      logRevision = log.enabled ? log.revision : nil
+      switches = [model.checkpoint]
+    }
+    if key.hasPrefix("literal-") {
+      pending += key.suffix(1)
+      return refresh()
+    }
+    if !frame.expanded && [".", "-"].contains(key) && pending.last?.isNumber == true {
+      pending += key
+      return refresh()
+    }
+    #endif
     if key.utf8.count == 1, key.first?.isLetter == true {
       if !frame.composing { feedback?.begin() }
       pending += key
@@ -112,6 +197,9 @@ final class CursorEngine: ConversionEngine {
       feedback?.pick(
         context: model.modelContext(prefix + chosen), keys: pending, entry: pick,
         rank: frame.page * frame.columns + frame.active + 1, pool: pool)
+      #if MIXED
+      record(text, action: "punctuation", rank: frame.page * frame.columns + frame.active + 1)
+      #endif
       feedback?.finish(text, action: "punctuation")
       resetFrame()
       return Effect(text: text + (text.last?.isIdeograph == true ? symbol : key))
@@ -126,7 +214,14 @@ final class CursorEngine: ConversionEngine {
       if frame.expanded { show(0, expanded: false) } else { clear() }
     case "return": return commit(frame.marked)
     case "backspace":
-      pending.removeLast()
+      if chosenKeys.isEmpty {
+        pending.removeLast()
+      } else {
+        pending = chosenKeys + pending
+        chosenKeys = ""
+        chosen = ""
+        feedback?.undoSelections()
+      }
       return refresh()
     case " ", "space":
       return choose(

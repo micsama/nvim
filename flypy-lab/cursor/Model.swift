@@ -8,7 +8,26 @@ final class CursorModel {
     let offset: Int32
     let chars: [Character]
   }
+  private struct Global: Decodable {
+    let width, heads, layers, ffn: Int
+  }
+  private struct Config: Decodable {
+    let rank, topK: Int?
+    let transformer: Global?
+    let checkpoint: String
+    let width, nclasses: Int32
+    let dilation: [Int32]
+    let table: [[String]]
+    let initials: [String]
+    let context_chars: String
+  }
+  private let config: Config
+  var checkpoint: String { config.checkpoint }
+  private let vocab: Int32
+  let contextLength: Int
+  private var scratch: [Float]
   private let weights: Data
+  private let edges: [Float]
   let readings: [String: String]
   private var table: [String: Bucket] = [:]
   private var context: [Character: Int32] = [:]
@@ -18,30 +37,57 @@ final class CursorModel {
       contentsOf: root.appendingPathComponent("syllables.bin"), options: .mappedIfSafe)
     readings = try decoder.decode(
       [String: String].self, from: Data(contentsOf: root.appendingPathComponent("readings.json")))
-    let rows = try decoder.decode(
-      [[String]].self, from: Data(contentsOf: root.appendingPathComponent("syllables.json")))
-    guard rows.count == 5387, rows.allSatisfy({ $0.count == 2 }), weights.count == 1_547_257 * 4
-    else { throw CocoaError(.fileReadCorruptFile) }
+    let cfg = try decoder.decode(
+      Config.self, from: Data(contentsOf: root.appendingPathComponent("syllables.json")))
+    config = cfg
+    let rows = cfg.table
+    let w = Int(cfg.width)
+    let n = rows.count + cfg.initials.count + cfg.context_chars.count
+    guard !rows.isEmpty, rows.allSatisfy({ $0.count == 2 }),
+          (1...4096).contains(w), cfg.nclasses > 0, !cfg.dilation.isEmpty,
+          cfg.dilation.allSatisfy({ $0 > 0 }) else { throw CocoaError(.fileReadCorruptFile) }
+    var params = n*w + cfg.dilation.count*(3*w*w + 3*w) + Int(cfg.nclasses)*(w+1)
+    if let g = cfg.transformer {
+      let d = g.width, f = g.ffn
+      guard (w...4096).contains(d), (1...16384).contains(f), g.heads > 0,
+            d % g.heads == 0, (1...64).contains(g.layers) else { throw CocoaError(.fileReadCorruptFile) }
+      params += 2*w*d + 3*d + w
+      params += g.layers * (4*d*d + 2*d*f + 9*d + f)
+    }
+    guard weights.count == params * MemoryLayout<Float>.stride else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    if let rank = cfg.rank, let k = cfg.topK {
+      let raw = try Data(contentsOf: root.appendingPathComponent("edges.bin"))
+      guard rank > 0, k > 0, raw.count == (Int(cfg.nclasses)+w)*2*rank*4 else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      edges = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    } else { edges = [] }
+    vocab = Int32(n)
+    contextLength = cfg.dilation.reduce(0) { $0 + Int($1) }
+    scratch = []
     var offset: Int32 = 0
     for (i, row) in rows.enumerated().dropFirst() {
       let k = row[0]
-      if i < 404 {
-        table[k] = Bucket(id: Int32(i), offset: offset, chars: Array(row[1]))
-        offset += Int32(row[1].count)
-      } else if i < 430 {
-        let group = rows[1..<404].filter { $0[0].hasPrefix(k) }
-        guard let key = group.first?.first, let start = table[key]?.offset else {
-          throw CocoaError(.fileReadCorruptFile)
-        }
-        table[k] = Bucket(id: Int32(i), offset: start, chars: group.flatMap { Array($0[1]) })
-      } else if let ch = k.first {
-        context[ch] = Int32(i)
-      }
+      table[k] = Bucket(id: Int32(i), offset: offset, chars: Array(row[1]))
+      offset += Int32(row[1].count)
     }
-    guard offset == 5113 else { throw CocoaError(.fileReadCorruptFile) }
+    guard offset == cfg.nclasses else { throw CocoaError(.fileReadCorruptFile) }
+    for (i,k) in cfg.initials.enumerated() {
+      let group = rows.dropFirst().filter { $0[0].hasPrefix(k) }
+      guard let key = group.first?.first, let start = table[key]?.offset else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      table[k] = Bucket(id: Int32(rows.count+i), offset: start, chars: group.flatMap { Array($0[1]) })
+    }
+    for (i,ch) in cfg.context_chars.enumerated() {
+      context[ch] = Int32(rows.count + cfg.initials.count + i)
+    }
   }
+  func hasCode(_ code: String) -> Bool { table[code] != nil }
   func modelContext(_ left: String) -> String {
-    String(left.suffix(8).reversed().prefix { context[$0] != nil }.reversed())
+    String(left.suffix(contextLength).reversed().prefix { context[$0] != nil }.reversed())
   }
   func decode(_ keys: String, left: String) -> (sentences: [String], first: [String]) {
     let bytes = Array(keys.lowercased().utf8)
@@ -58,14 +104,21 @@ final class CursorModel {
     let sizes = buckets.map { Int32($0.chars.count) }
     let count = sizes.reduce(0, +)
     var logits = [Float](repeating: 0, count: Int(count))
+    let g = config.transformer
+    let w = Int(config.width), d = g?.width ?? 0
+    let needed = ids.count * max(5*w, w+2*d+max(3*d,g?.ffn ?? 0))
+    if scratch.count < needed { scratch = Array(repeating: 0, count: needed) }
     let ok = weights.withUnsafeBytes { raw in
       cursor_logits(
-        raw.baseAddress, raw.count, ids, Int32(prefix), Int32(buckets.count), buckets.map(\.offset),
+        raw.baseAddress, config.width, vocab, config.nclasses, config.dilation,
+        Int32(config.dilation.count), Int32(d), Int32(g?.heads ?? 0),
+        Int32(g?.layers ?? 0), Int32(g?.ffn ?? 0), &scratch, ids, Int32(prefix), Int32(buckets.count), buckets.map(\.offset),
         sizes, &logits, count)
     }
     guard ok else { return ([], []) }
     var paths: [(text: String, score: Float)] = [("", 0)]
     var first: [String] = []
+    var joint: [(text: String, score: Float, id: Int)] = []
     var pos = 0
     let limit = buckets.count <= 4 ? 12 : 3
     let complete = buckets.count == (bytes.count + 1) / 2
@@ -76,6 +129,36 @@ final class CursorModel {
       }
       if i == 0 { first = order.map { String(b.chars[$0]) } }
       if !complete || buckets.count == 1 { return ([], first) }
+      if let rank = config.rank, let k = config.topK, bytes.count.isMultiple(of: 2) {
+        let n = Int(config.nclasses)
+        var gate = [Float](repeating: 0, count: rank)
+        if i > 0 {
+          // cursor_logits leaves the contextual states at the start of scratch.
+          let h = (prefix+i)*w
+          for j in 0..<w {
+            let a = (2*n+j)*rank
+            for r in 0..<rank {
+              gate[r] += scratch[h-w+j]*edges[a+r] + scratch[h+j]*edges[a+w*rank+r]
+            }
+          }
+          for r in 0..<rank { gate[r] = 1 + tanhf(gate[r]) }
+        }
+        var nextJoint: [(String,Float,Int)] = []
+        for index in order.prefix(k) {
+          let id = Int(b.offset) + index
+          var best: Float = i == 0 ? 0 : -.infinity
+          var text = ""
+          for prev in joint {
+            var score = prev.score
+            for r in 0..<rank {
+              score += edges[prev.id*rank+r]*gate[r]*edges[(n+id)*rank+r]
+            }
+            if score > best { best = score; text = prev.text }
+          }
+          nextJoint.append((text + String(b.chars[index]),best+logits[pos+index],id))
+        }
+        joint = nextJoint
+      }
       let options = order.prefix(limit)
       var next: [(text: String, score: Float)] = []
       for path in paths {
@@ -86,6 +169,11 @@ final class CursorModel {
       paths = Array(next.sorted { $0.score > $1.score }.prefix(limit))
       pos += b.chars.count
     }
-    return (paths.map(\.text), first)
+    var sentences = paths.map(\.text)
+    if let best = joint.max(by: { $0.score < $1.score }) {
+      sentences.removeAll { $0 == best.text }
+      sentences.insert(best.text, at: 0)
+    }
+    return (sentences, first)
   }
 }

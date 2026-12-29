@@ -25,9 +25,14 @@ final class FeedbackLog {
     guard !CommandLine.arguments.contains("--smoke") else { return nil }
     let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("FlypyLab/Feedback", isDirectory: true)
-    let trial = Bundle.main.bundleIdentifier == "local.flypylab.CursorTrial"
+    let name: String
+    switch Bundle.main.bundleIdentifier {
+    case "local.flypylab.MixedTrial": name = "comparison"
+    case "local.flypylab.CursorTrial": name = "trial"
+    default: name = "ime"
+    }
     return FeedbackLog(
-      folder: root, name: trial ? "trial" : "ime", defaults: .standard, initial: true)
+      folder: root, name: name, defaults: .standard, initial: true)
   }()
   let folder: URL
   let file: URL
@@ -53,7 +58,7 @@ final class FeedbackLog {
     try FileManager.default.createDirectory(
       at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   }
-  func append(_ event: Event) {
+  func append<T: Encodable>(_ event: T) {
     guard enabled else { return }
     writer.async {
       do {
@@ -95,7 +100,9 @@ final class FeedbackSession {
   private var last: (id: UUID, at: TimeInterval)?
   private var skip = false
 
-  init(_ log: FeedbackLog) {
+  private let model: String
+  init(_ log: FeedbackLog, model: String) {
+    self.model = model
     self.log = log
     revision = log.revision
   }
@@ -111,6 +118,7 @@ final class FeedbackSession {
     skip = !log.enabled
     last = nil
   }
+  func undoSelections() { picks.removeAll() }
   func erase(composing: Bool) {
     if composing {
       edits += 1
@@ -120,8 +128,8 @@ final class FeedbackSession {
       ProcessInfo.processInfo.systemUptime - last.at < 2
     {
       log.append(
-        .init(
-          id: last.id, time: Date(), model: "cursor-v2", picks: nil, edits: nil, action: "backspace"
+        FeedbackLog.Event(
+          id: last.id, time: Date(), model: model, picks: nil, edits: nil, action: "backspace"
         ))
     }
     reset()
@@ -149,7 +157,7 @@ final class FeedbackSession {
     }
     let id = UUID()
     log.append(
-      .init(id: id, time: Date(), model: "cursor-v2", picks: picks, edits: edits, action: action))
+      FeedbackLog.Event(id: id, time: Date(), model: model, picks: picks, edits: edits, action: action))
     reset()
     last = (id, ProcessInfo.processInfo.systemUptime)
   }

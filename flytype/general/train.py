@@ -29,7 +29,7 @@ class Encoder(nn.Module):
         self.norm = [nn.LayerNorm(D) for _ in DILATIONS]
         self.head = nn.Linear(D, nclasses)
 
-    def __call__(self, x, drop=0.0):
+    def encode(self, x, drop=0.0):
         valid = (x != 0)[..., None]
         h = self.embed(x) * 8 * valid
         for delta, layer, norm in zip(DILATIONS, self.mix, self.norm):
@@ -44,10 +44,34 @@ class Encoder(nn.Module):
             if drop:
                 y = mx.where(mx.random.uniform(shape=y.shape) < drop, 0, y / (1 - drop))
             h = norm(h + y) * valid
-        return self.head(h)
+        return h
+
+    def __call__(self, x, drop=0.0):
+        return self.head(self.encode(x, drop))
 
 
-def dataset(social=False, personal=False, cursor=False):
+class ContextEncoder(Encoder):
+    """Preserve the trained local path and learn a global residual."""
+    def __init__(self,nkeys,cfg):
+        super().__init__(nkeys,cfg["nclasses"])
+        c=cfg["transformer"]
+        self.up=nn.Linear(D,c["width"])
+        self.blocks=nn.TransformerEncoder(c["layers"],c["width"],c["heads"],c["ffn"])
+        self.down=nn.Linear(c["width"],D)
+        self.down.weight=self.down.weight*.01
+        self.down.bias=mx.zeros_like(self.down.bias)
+
+    def states(self,x,drop=0.0):
+        h=self.encode(x,drop)
+        mask=mx.where(x[:,None,None,:]!=0,0.,-1e4).astype(h.dtype)
+        y=self.blocks(self.up(h),mask)
+        return h+self.down(y)
+
+    def __call__(self,x,drop=0.0):
+        return self.head(self.states(x,drop))
+
+
+def dataset(social=False, personal=False, cursor=False, trial=False, expanded=False, core=None):
     groups = defaultdict(list)
     for line in (BASE / "aligned.tsv").read_text().splitlines():
         g, k, t, *_ = line.split("\t")
@@ -79,6 +103,33 @@ def dataset(social=False, personal=False, cursor=False):
         if not examples:
             raise SystemExit("语料箱还没有可用于全码模型的中文片段")
         groups["train"] += examples * min(8, max(1, 10000 // len(examples)))
+    if expanded:
+        from itertools import chain
+        files = ["extra.tsv"] if expanded is True else ["extra.tsv", "more.tsv"]
+        if expanded in ("balanced","balanced-large"):
+            files.append("balanced.tsv")
+        if core is not None:
+            core.extend(range(len(groups["train"])))
+        for line in chain.from_iterable((BASE.parent / name).open() for name in files):
+            source, k, t = line.rstrip().split("\t")
+            if core is not None and source in {"mdn","dulemon","idiom","crosswoz","THUOCL_poem","THUOCL_IT"}:
+                core.append(len(groups["train"]))
+            groups["train"].append((k, t))
+        if core is not None:
+            import re
+            rows = groups["train"]
+            core[:] = [i for i in core if len(rows[i][1]) >= 3 and
+                       not re.search(r"(.)\1{2}|加群|返现|私聊|代购|推广|抽奖",rows[i][1])]
+            existing = {t for k,t in rows}
+            for line in (BASE.parent/"tech/train.jsonl").open():
+                r = json.loads(line)
+                if r["text"] not in existing:
+                    rows.append((r["keys"],r["text"]))
+            for line in (BASE.parent/"poetry.tsv").open():
+                _,k,t = line.rstrip().split("\t")
+                if t not in existing:
+                    rows.append((k,t))
+            print("prepared",len(rows),"core",len(core),flush=True)
     seen = set()
     for g in ("train", "dev", "test"):
         keys = set(k for k, t in groups[g])
@@ -93,7 +144,7 @@ def dataset(social=False, personal=False, cursor=False):
     inputs = {v: i for i, v in enumerate(table)}
     offsets = np.cumsum([0] + list(map(len, table.values())))[:-1].tolist()
     nclasses = sum(map(len, table.values()))
-    config = dict(table=table, nclasses=nclasses, width=D, dilation=DILATIONS)
+    config = dict(table=table, nclasses=nclasses, width=D, dilation=list(DILATIONS))
 
     def encode(group):
         rows = np.zeros((len(group), 2, 24), np.int32)
@@ -104,6 +155,12 @@ def dataset(social=False, personal=False, cursor=False):
                 rows[i, 1, j] = table.get(code, "").find(c)
         return rows
 
+    if trial:
+        from general.trial import samples
+        extra, checks = samples(groups, table)
+        old = groups["train"]
+        indices = np.random.default_rng(17).choice(len(old), 16000, replace=False)
+        groups["train"] = [old[i] for i in indices] + extra
     batches = encode(groups["train"])
     dev = encode(groups["dev"])
     if cursor:
@@ -114,10 +171,12 @@ def dataset(social=False, personal=False, cursor=False):
     for i, chars in enumerate(table.values()):
         ids[i, : len(chars)] = offsets[i] + np.arange(len(chars))
     ids[0, 0] = 0
+    if trial:
+        dev = {"original": dev, **{k: encode(v) for k, v in checks.items()}}
     return batches, dev, mx.array(ids), config
 
 
-def train(social=False, personal=False, cursor=False):
+def train(social=False, personal=False, cursor=False, trial=False, expanded=False):
     folder = OUT.with_name("social-v1") if social else OUT
     report = "social-training.json" if social else "general-training.json"
     if personal:
@@ -127,28 +186,53 @@ def train(social=False, personal=False, cursor=False):
         folder = ROOT / "private" / "personal-v1"
     mx.random.seed(17)
     rng = np.random.default_rng(17)
-    train, dev, allowed, cfg = dataset(social, personal, cursor)
+    core = [] if expanded == "staged" else None
+    train, dev, allowed, cfg = dataset(social, personal, cursor, trial, expanded, core)
     model = Encoder(len(cfg["table"]), cfg["nclasses"])
     if cursor:
         from general.windows import Windows
 
         assert not personal and social
         base = ROOT / "checkpoints/social-v1"
-        assert json.loads((base / "config.json").read_text())["table"] == cfg["table"]
         windows = Windows(cfg, np.array(allowed))
-        model.load_weights(str(base / "encoder.safetensors"))
-        model.update(tree_map(lambda w: w.astype(mx.float32), model.parameters()))
-        emb = model.embed.weight
-        # Start a committed character near the embedding of its reading.
-        lookup = np.zeros(len(windows.chars), np.int32)
-        for i, row in enumerate(windows.context):
-            lookup[row[row > 0] - windows.n - len(windows.initials)] = i
-        extra = nn.Embedding(len(windows.initials), D).weight
-        model.embed.weight = mx.concatenate([emb, extra, emb[mx.array(lookup)]])
+        if expanded in ("global-small","global-large","balanced","balanced-large"):
+            width = 512 if expanded in ("global-large","balanced-large") else 256
+            cfg["transformer"]=dict(width=width,layers=4,heads=width//64,ffn=3*width)
+            base = ROOT / "private" / {"balanced":"cursor-global-small","balanced-large":"cursor-global-large"}.get(expanded,"cursor-wide")
+            old=json.loads((base/"config.json").read_text())
+            assert all(old[k]==cfg[k] for k in ("table","context_chars","initials","width","dilation"))
+            model=ContextEncoder(windows.n+len(windows.initials)+len(windows.chars),cfg)
+            model.load_weights(str(base/"encoder.safetensors"),strict=False)
+            model.update(tree_map(lambda w:w.astype(mx.float32),model.parameters()))
+        elif expanded:
+            from general.expand import transfer
+            model.embed = nn.Embedding(windows.n + len(windows.initials) + len(windows.chars), D)
+            transfer(model, cfg)
+        else:
+            assert json.loads((base / "config.json").read_text())["table"] == cfg["table"]
+            model.load_weights(str(base / "encoder.safetensors"))
+            model.update(tree_map(lambda w: w.astype(mx.float32), model.parameters()))
+            emb = model.embed.weight
+            # Start a committed character near the embedding of its reading.
+            lookup = np.zeros(len(windows.chars), np.int32)
+            for i, row in enumerate(windows.context):
+                lookup[row[row > 0] - windows.n - len(windows.initials)] = i
+            extra = nn.Embedding(len(windows.initials), D).weight
+            model.embed.weight = mx.concatenate([emb, extra, emb[mx.array(lookup)]])
         masks = mx.array(windows.mask)
-        dev = windows.sample(dev, np.random.default_rng(27))
+        if trial:
+            model.load_weights(str(ROOT / "checkpoints/cursor-v2/encoder.safetensors"))
+            model.update(tree_map(lambda w: w.astype(mx.float32), model.parameters()))
+            checks = {k: windows.sample(v, np.random.default_rng(27)) for k, v in dev.items()}
+            dev = checks["original"]
+        else:
+            dev = windows.sample(dev, np.random.default_rng(27))
         folder = ROOT / "checkpoints/cursor-v2"
         report = "cursor-training.json"
+    if trial:
+        folder = ROOT / "private/cursor-trial"
+    if expanded:
+        folder = ROOT / "private" / ("cursor-expanded" if expanded is True else "cursor-" + expanded)
     params = model.parameters()
     opt = optim.AdamW(learning_rate=0.0008 if cursor else 0.002, weight_decay=0.01)
     opt.init(params)
@@ -181,12 +265,12 @@ def train(social=False, personal=False, cursor=False):
 
     grad = mx.value_and_grad(lambda p, b: loss(p, b, 0.15))
 
-    def step(p, state, b):
+    def step_raw(p, state, b):
         opt.state = state
         val, g = grad(p, b)
         return opt.apply_gradients(g, p), opt.state, val
 
-    step = mx.compile(step, inputs=mx.random.state, outputs=mx.random.state)
+    step = mx.compile(step_raw, inputs=mx.random.state, outputs=mx.random.state)
 
     def batches(data):
         for maxlen in (8, 12, 16, 24):
@@ -197,7 +281,7 @@ def train(social=False, personal=False, cursor=False):
                 # Keep all non-padding positions including unknown dev keys.
                 yield mx.array(bucket[i : i + 128, :, :maxlen])
 
-    def validation(p):
+    def validation(p, dev=dev):
         vs = []
         for i in range(0, len(dev), 128):
             batch = dev[i : i + 128]
@@ -214,15 +298,37 @@ def train(social=False, personal=False, cursor=False):
     )
     if cursor:
         meta.update(
-            warm_start="social-v1", dev_rows=len(dev), windows_per_epoch=len(train)
+            warm_start="cursor-v2" if expanded else "social-v1", dev_rows=len(dev), windows_per_epoch=len(train)
         )
+    if "transformer" in cfg:
+        meta.update(warm_start=base.name, transformer=cfg["transformer"])
+    if trial:
+        meta.update(warm_start="cursor-v2", replay=16000,
+                    validation_rows={k: len(v) for k, v in checks.items()},
+                    baseline={k: validation(params, v) for k, v in checks.items()})
     print("training", meta, flush=True)
     start = time.perf_counter()
-    for epoch in range(8):
-        if cursor:
+    if core is not None:
+        core_data = train[core]
+        meta.update(core_rows=len(core), width=D, dilation=list(DILATIONS))
+    epochs = 1 if "transformer" in cfg else 3 if core is not None else 2 if trial or expanded else 8
+    if expanded in ("balanced","balanced-large"):
+        epochs = 3
+    for epoch in range(epochs):
+        if core is not None:
+            if epoch == 1:
+                best = float("inf")
+                train = core_data
+                opt = optim.AdamW(learning_rate=0.00015, weight_decay=0.01)
+                opt.init(params)
+                step = mx.compile(step_raw, inputs=mx.random.state, outputs=mx.random.state)
+            opt.learning_rate = [0.0003,0.00015,0.00007][epoch]
+            stage = "pretrain" if epoch == 0 else "posttrain"
+            print(stage, len(train), flush=True)
+        elif cursor:
             batch_data = windows.sample(train, rng)
             rng.shuffle(batch_data)
-            opt.learning_rate = [
+            opt.learning_rate = 0.0001 if trial or "transformer" in cfg else 0.0003 if expanded else [
                 0.0008,
                 0.0008,
                 0.0006,
@@ -232,39 +338,60 @@ def train(social=False, personal=False, cursor=False):
                 0.0002,
                 0.0002,
             ][epoch]
+            if expanded in ("balanced","balanced-large"):
+                opt.learning_rate = [0.00008, 0.00005, 0.000025][epoch]
         else:
             rng.shuffle(train)
             batch_data = train
         if not cursor and epoch >= 4:
             opt.learning_rate = 0.001 if epoch < 6 else 0.0004
         losses = []
-        batches_list = list(batches(batch_data))
-        rng.shuffle(batches_list)
-        for idx, b in enumerate(batches_list):
-            params, state, val = step(params, opt.state, b)
-            opt.state = state
-            mx.eval(params, state, val)
-            losses.append(val.item())
+        if core is not None:
+            rng.shuffle(train)
+            chunks = (windows.sample(train[i:i+65536],rng) for i in range(0,len(train),65536))
+        else:
+            chunks = (batch_data,)
+        processed = 0
+        for chunk in chunks:
+            batches_list = list(batches(chunk))
+            rng.shuffle(batches_list)
+            for b in batches_list:
+                params, state, val = step(params, opt.state, b)
+                opt.state = state
+                mx.eval(params, state, val)
+                losses.append(val.item())
+                if "transformer" in cfg and len(losses)%500==0:
+                    print(len(losses),len(batches_list),float(np.mean(losses[-500:])),round(time.perf_counter()-start),flush=True)
+            processed += len(chunk)
+            if core is not None:
+                print(stage,processed,round(time.perf_counter()-start,1),flush=True)
         val = validation(params)
         meta["steps"].append(
             dict(
                 epoch=epoch + 1,
+                learning_rate=float(opt.learning_rate.item()),
                 train=float(np.mean(losses)),
                 dev=val,
                 seconds=time.perf_counter() - start,
             )
         )
+        if core is not None:
+            meta["steps"][-1].update(stage=stage,rows=len(train))
+        if trial:
+            meta["steps"][-1]["validation"] = {k: validation(params, v) for k, v in checks.items()}
         print(meta["steps"][-1], flush=True)
         if val < best:
             best = val
             meta["best_epoch"] = epoch + 1
+            dest = folder / stage if core is not None else folder
+            dest.mkdir(exist_ok=True)
             mx.save_safetensors(
-                str(folder / "encoder.safetensors"),
+                str(dest / "encoder.safetensors"),
                 {k: p.astype(mx.float16) for k, p in tree_flatten(params)},
             )
-            (folder / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
+            (dest / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
         (folder / "training.json").write_text(json.dumps(meta, indent=2))
-        if not personal:
+        if not personal and not trial and not expanded:
             (ROOT / "results" / report).write_text(json.dumps(meta, indent=2))
 
 
@@ -281,7 +408,20 @@ if __name__ == "__main__":
         action="store_true",
         help="Train with committed context and partial final codes from social-v1",
     )
+    parser.add_argument("--trial", action="store_true", help="small cursor-v2 mixed-data trial")
+    parser.add_argument("--expanded", action="store_true", help="transfer cursor-v2 to expanded public vocabulary")
+    parser.add_argument("--experiment", choices=["more","wide","long","staged","global-small","global-large","balanced","balanced-large"])
     args = parser.parse_args()
+    if args.experiment:
+        args.expanded = args.experiment
+        if args.experiment in ("wide","staged","global-small","global-large","balanced","balanced-large"):
+            D = 256
+        if args.experiment == "long":
+            DILATIONS = (1,1,2,4,8)
+    if args.expanded and args.trial:
+        parser.error("choose one experiment")
+    if args.trial or args.expanded:
+        args.cursor = True
     if args.personal and args.cursor:
         parser.error("--cursor uses the frozen public social-v1 vocabulary")
-    train(args.social or args.personal or args.cursor, args.personal, args.cursor)
+    train(args.social or args.personal or args.cursor, args.personal, args.cursor, args.trial, args.expanded)

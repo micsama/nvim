@@ -2,7 +2,11 @@ import AppKit
 
 // A normal local window for trying the same engine without registering an input source.
 final class TrialText: NSTextView {
+  #if MIXED
+  let input = CursorEngine()
+  #else
   let input = CursorEngine(log: FeedbackLog.live)
+  #endif
   let list = CandidatePanel()
   private let cursor = CursorContext()
   var skin = 0
@@ -28,7 +32,7 @@ final class TrialText: NSTextView {
     if !busy {
       input.setCaretPrefix(
         cursor.read(
-          for: key, composing: false, secure: false,
+          for: key, composing: false, secure: false, limit: input.contextLength,
           selection: { self.selectedRange() },
           substring: { range in
             var actual = range
@@ -153,6 +157,18 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     title.font = .systemFont(ofSize: 22, weight: .semibold)
     title.frame = NSRect(x: 70, y: 354, width: 230, height: 34)
     window.contentView?.addSubview(title)
+    #if MIXED
+    window.title = "小鹤 · 模型对比（数字选词）"
+    title.stringValue = "小鹤 · 对比试打"
+    guard editor.input?.modelCount == 3 else { smokeFailure("missing comparison checkpoint") }
+    let selector = NSSegmentedControl(labels: ["当前版 778 万", "联合解码", "大型 1579 万"],
+      trackingMode: .selectOne, target: self, action: #selector(changeModel(_:)))
+    selector.frame = NSRect(x: 285, y: 355, width: 396, height: 32)
+    selector.selectedSegment = 0
+    selector.refusesFirstResponder = true
+    window.contentView?.addSubview(selector)
+    caption("切到 ABC 输入，按空格前可点上方按钮切换模型，同一串按键无需重打。", y: 318, size: 13)
+    #else
     caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 318, size: 13)
     let menu = NSSegmentedControl(
       labels: ["自动"] + Skin.examples.map(\.name), trackingMode: .selectOne, target: self,
@@ -160,6 +176,7 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     menu.frame = NSRect(x: 405, y: 355, width: 276, height: 32)
     menu.selectedSegment = 0
     window.contentView?.addSubview(menu)
+    #endif
     let sc = NSScrollView(frame: NSRect(x: 30, y: 75, width: 650, height: 230))
     sc.hasVerticalScroller = true
     sc.borderType = .noBorder
@@ -181,9 +198,13 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     editor.textContainerInset = NSSize(width: 13, height: 13)
     sc.documentView = editor
     window.contentView?.addSubview(sc)
+    #if MIXED
+    caption("1–9  选词      ⌥ + 数字  输入数字      空格  确认      Tab  展开      回车  原文      Esc  取消", y: 53, size: 13)
+    #else
     caption(
       "空格  确认       1–9  选字       Tab  展开       ⇧Tab  上移       回车  原文       Esc  收起或取消", y: 53,
       size: 12.5)
+    #endif
     let state = NSTextField(labelWithString: "记录选词和前文")
     state.font = .systemFont(ofSize: 13, weight: .medium)
     state.frame = NSRect(x: 72, y: 18, width: 116, height: 21)
@@ -210,14 +231,26 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     open.bezelStyle = .rounded
     window.contentView?.addSubview(open)
   }
+  #if MIXED
+  @objc func changeModel(_ sender: NSSegmentedControl) {
+    editor.input?.switchModel(sender.selectedSegment)
+    window.makeFirstResponder(editor)
+    if editor.input?.frame.composing == true { editor.update(Effect()) }
+  }
+  #endif
   private let toggle = NSSwitch()
   private let details = NSTextField(labelWithString: "")
   @objc private func refreshStatus() {
     let log = FeedbackLog.live
     toggle.state = log?.enabled == false ? .off : .on
+    #if MIXED
+    let message = "本机明文保存 · 按键、前文、三版候选及上屏结果"
+    #else
+    let message = "本机明文保存 · 最多 8 字前文"
+    #endif
     details.stringValue =
       log?.errorMessage != nil
-      ? "写入失败，已暂停" : toggle.state == .on ? "本机明文保存 · 最多 8 字前文" : "试打记录已暂停"
+      ? "写入失败，已暂停" : toggle.state == .on ? message : "试打记录已暂停"
   }
   @objc func toggleLog(_ sender: NSSwitch) {
     FeedbackLog.live?.enabled = sender.state == .on

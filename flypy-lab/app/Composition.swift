@@ -3,6 +3,7 @@ import AppKit
 struct Entry: Equatable {
   let text: String
   let engineIndex: Int
+  var isSymbol = false
 }
 
 struct Frame {
@@ -14,11 +15,14 @@ struct Frame {
   var hasNext = false
   static let maxColumns = 9
   static let rowWidth: CGFloat = 600
-  static let font = NSFont.systemFont(ofSize: 18)
+  static let font = NSFont.systemFont(ofSize: 19)
   // Basic Han ideographs use a full em in the system CJK font. Measure the
   // advance once. Keep shaping mixed scripts and fallback glyphs with AppKit.
   private static let hanAdvance = ("汉" as NSString).size(withAttributes: [.font: font]).width
   static func cellWidth(_ entry: Entry) -> CGFloat {
+    if entry.isSymbol, let font = NerdSymbols.font {
+      return ceil((entry.text as NSString).size(withAttributes: [.font: font]).width) + 36
+    }
     let units = entry.text.utf16
     if units.allSatisfy({ (0x4E00...0x9FFF).contains($0) }) {
       return ceil(hanAdvance * CGFloat(units.count)) + 36
@@ -62,6 +66,7 @@ struct Effect {
 
 protocol ConversionEngine: AnyObject {
   var frame: Frame { get }
+  var contextLength: Int { get }
   func setCaretPrefix(_ prefix: String?)
   func handle(_ key: String) -> Effect
   func select(_ position: Int) -> Effect

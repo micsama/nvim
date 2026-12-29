@@ -133,7 +133,7 @@ def prepare():
             "mixed.tsv",
         )
     }
-    (ROOT / "results/social-data.json").write_text(
+    (DIR / "rebuild.json").write_text(
         json.dumps(dict(stats=counts, sha256=files), indent=2)
     )
 

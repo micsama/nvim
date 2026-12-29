@@ -59,7 +59,7 @@ final class FlyInputController: IMKInputController {
     if !busy {
       var range: NSRange?
       let text = cursor.read(
-        for: key, composing: false, secure: false,
+        for: key, composing: false, secure: false, limit: engine.contextLength,
         selection: {
           let r = client.selectedRange()
           range = r
@@ -77,12 +77,13 @@ final class FlyInputController: IMKInputController {
     return effect.handled
   }
   private func apply(_ effect: Effect, to client: IMKTextInput) {
-    guard let f = engine?.frame else { return }
+    guard let engine else { return }
+    let f = engine.frame
     let markTime = KeyTiming.now()
     if !effect.text.isEmpty {
       client.insertText(effect.text, replacementRange: noRange)
       KeyTiming.sample.insert = KeyTiming.ms(markTime)
-      recent.note(effect.text)
+      recent.note(effect.text, limit: engine.contextLength)
     }
     if f.composing || effect.text.isEmpty {
       let preeditStart = KeyTiming.now()

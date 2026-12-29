@@ -14,17 +14,16 @@ static const float *dense(const float *w, const float *x, float *y, int n,
   return bias + out;
 }
 
-// Caller validates n <= 32 and all embedding indices.
-static const float *parallel128(const float *emb, int vocab, int n,
-                                const int32_t *tokens, float h[][128]) {
-  enum { W = 128 };
+static const float *parallel(const float *emb, int vocab, int n, int W,
+                             int layers, const int32_t *dilations,
+                             const int32_t *tokens, float h[][W]) {
   const float *p = emb + W * vocab;
-  const int dilations[] = {1,1,2,4};
-  float context[32][3 * W], y[32][W];
+  float (*context)[3 * W] = (void *)(h+n);
+  float (*y)[W] = h+4*n;
   for (int i=0; i<n; i++) {
     for (int j=0; j<W; j++) h[i][j]=8.f*emb[tokens[i]*W+j];
   }
-  for (int l=0; l<4; l++) {
+  for (int l=0; l<layers; l++) {
     int d=dilations[l];
     for (int i=0; i<n; i++) {
       for (int k=-1; k<=1; k++) {

@@ -20,7 +20,7 @@ import Foundation
       pairs += chars.count
     }
     print("PASS  codes", readings.count, "pairs", pairs)
-    try checkFeedback(root)
+    if !CommandLine.arguments.contains("--parity") { try checkFeedback(root) }
     // Report coverage without making known ranking failures a build failure.
     for (keys, expected, context) in [
       ("xrrj", "渲染", "候选窗"), ("hcui", "耗时", "渲染"), ("yzhx", "优化", "模型"),
@@ -79,12 +79,12 @@ import Foundation
     guard let e = CursorEngine(root: root, log: log) else { smokeFailure("load fixture") }
     func type(_ s: String) { for c in s { _ = e.handle(String(c)) } }
     var recent = RecentCommits()
-    recent.note("常用")
+    recent.note("常用", limit: e.contextLength)
     smokeCheck(recent.context(nil, range: nil) == "常用")
     recent.pass("backspace")
     smokeCheck(recent.context("", range: NSRange(location: 0, length: 0)) == "常")
     smokeCheck(recent.context("新", range: NSRange(location: 1, length: 0)) == "新")
-    recent.note("常用")
+    recent.note("常用", limit: e.contextLength)
     smokeCheck(recent.context("", range: NSRange(location: 0, length: 0)) == "")
     e.setCaretPrefix("新的一天。查看")
     type("rivx")
@@ -105,10 +105,23 @@ import Foundation
     log.enabled = true
     e.setCaretPrefix("明天我们要一起出来玩")
     type("ifyu")
-    guard let start = e.frame.items.firstIndex(where: { $0.text == "陈" }) else {
-      smokeFailure("segment missing")
+    func pickChen() {
+      while !e.frame.items.contains(where: { $0.text == "陈" }) && e.frame.hasNext {
+        _ = e.handle("=")
+      }
+      guard let index = e.frame.items.firstIndex(where: { $0.text == "陈" }) else {
+        smokeFailure("segment missing")
+      }
+      _ = e.select(index)
     }
-    _ = e.selectVisible(start)
+    pickChen()
+    smokeCheck(e.frame.marked == "陈yu")
+    _ = e.handle("backspace")
+    smokeCheck(e.frame.marked == "ifyu" && e.frame.raw == "ifyu")
+    _ = e.handle("backspace")
+    smokeCheck(e.frame.marked == "ify")
+    type("u")
+    pickChen()
     _ = e.handle("=")
     let rank = e.frame.columns + 1
     _ = e.selectVisible(rank - 1)
@@ -120,6 +133,8 @@ import Foundation
     let events = try Data(contentsOf: log.file).split(separator: 10).map {
       try decoder.decode(FeedbackLog.Event.self, from: Data($0))
     }
+    let checkpoint = try CursorModel(at: root).checkpoint
+    smokeCheck(events.allSatisfy { $0.model == checkpoint })
     smokeCheck(events.count == 4, "feedback event count")
     smokeCheck(
       events[0].picks?.first?.left == "查看" && events[0].picks?.first?.keys == "rivi"
