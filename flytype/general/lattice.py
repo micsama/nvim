@@ -10,6 +10,8 @@ RANK = 32
 def decode(scores, factors, states=None):
     # Viterbi over character choices, including characters outside sentence top-k.
     left, right, *gate = factors
+    if len(gate) == 4:
+        return decode_second(scores, factors, states)
     if gate:
         gates = 1 + np.tanh(states[:-1] @ gate[0] + states[1:] @ gate[1])
     back, nodes = [], []
@@ -34,7 +36,64 @@ def decode(scores, factors, states=None):
     return "".join(reversed(result))
 
 
-def evaluate(model, rows, factors):
+def decode_second(scores, factors, states):
+    """Exact pair-state Viterbi with an additional distance-two interaction."""
+    left, right, before, after, far_left, far_right = factors
+    gates = 1 + np.tanh(states[:-1] @ before + states[1:] @ after)
+    nodes, ids, back = [], [], []
+    for i, (chars, logits, offset) in enumerate(scores):
+        order = np.argsort(-logits, kind="stable")[:K]
+        nodes.append([chars[j] for j in order])
+        ids.append(offset + order)
+        unary = logits[order]
+        if i == 0:
+            value = unary[None, :]
+            continue
+        edge = (left[ids[i-1]] * gates[i-1]) @ right[ids[i]].T
+        if i == 1:
+            value = value.T + edge + unary
+        else:
+            skip = far_left[ids[i-2]] @ far_right[ids[i]].T
+            paths = value[:, :, None] + skip[:, None, :]
+            back.append(paths.argmax(axis=0))
+            value = paths.max(axis=0) + edge + unary
+    path = list(np.unravel_index(value.argmax(), value.shape))[-len(nodes):]
+    for trace in reversed(back):
+        path.insert(0, trace[path[0], path[1]])
+    return "".join(chars[j] for chars, j in zip(nodes, path))
+
+
+def refine(xp, unary, edges, valid):
+    """Two synchronous mean-field steps. No hard decisions between rounds."""
+    logits = unary
+    for _ in range(2):
+        probs = xp.exp(logits - xp.max(logits, axis=-1, keepdims=True))
+        probs = probs / probs.sum(axis=-1, keepdims=True) * valid[:, :, None]
+        left = (probs[:, :-1, :, None] * edges).sum(axis=2)
+        right = (probs[:, 1:, None, :] * edges).sum(axis=3)
+        zero = xp.zeros_like(unary[:, :1])
+        logits = unary + xp.concatenate([zero, left], axis=1) + xp.concatenate([right, zero], axis=1)
+    return logits
+
+
+def decode_refined(scores, factors, states):
+    left, right, before, after = factors
+    n = len(scores)
+    gate = 1 + np.tanh(states[:-1] @ before + states[1:] @ after)
+    ids = np.zeros((n, K), dtype=np.int32)
+    unary = np.full((n, K), -1e4, dtype=np.float32)
+    nodes = []
+    for i, (chars, logits, offset) in enumerate(scores):
+        order = np.argsort(-logits, kind="stable")[:K]
+        ids[i, :len(order)] = offset + order
+        unary[i, :len(order)] = logits[order]
+        nodes.append([chars[j] for j in order])
+    edges = (left[ids[:-1]] * gate[:, None, :]) @ right[ids[1:]].swapaxes(-1, -2)
+    result = refine(np, unary[None], edges[None], np.ones((1, n), bool))
+    return "".join(chars[j] for chars, j in zip(nodes, result[0].argmax(axis=1)))
+
+
+def evaluate(model, rows, factors, decoder=decode):
     stats = dict(total=0, baseline=0, joint=0, fixed=0, broken=0)
     for keys, target in rows:
         stats["total"] += 1
@@ -43,7 +102,7 @@ def evaluate(model, rows, factors):
             continue
         scores = [(c,v,model.code[keys[2*i:2*i+2]][2].start) for i,(c,v) in enumerate(raw)]
         old = "".join(c[v.argmax()] for c,v in raw)==target
-        new = decode(scores, factors, states)==target
+        new = decoder(scores, factors, states)==target
         stats["baseline"] += old
         stats["joint"] += new
         stats["fixed"] += new and not old
@@ -51,7 +110,7 @@ def evaluate(model, rows, factors):
     return stats
 
 
-def train(BASE, OUT, experiment, gated):
+def train(BASE, OUT, experiment, gated, variant=None):
     import mlx.core as mx
     import mlx.optimizers as optim
     import general.train as base
@@ -70,11 +129,19 @@ def train(BASE, OUT, experiment, gated):
     encoder.load_weights(str(BASE/"encoder.safetensors"))
     encoder.set_dtype(mx.float32)
     params = {k: mx.random.normal((cfg["nclasses"], RANK))*.03 for k in ("left","right")}
-    if gated:
+    if gated and not variant:
         with np.load(ROOT/"private/lattice-balanced/edges.npz") as weights:
             params = {k: mx.array(weights[k]) for k in ("left","right")}
         for k in ("before","after"):
             params[k] = mx.zeros((base.D,RANK))
+    second = variant == "second"
+    if variant:
+        train = base.adaptation(train, cfg, variant)
+        with np.load(ROOT/"private/lattice-gated/edges.npz") as weights:
+            params = {k: mx.array(weights[k]) for k in weights.files}
+        if second:
+            for k in ("left", "right"):
+                params["far_"+k] = .1 * params[k]
     opt = optim.AdamW(learning_rate=.0005 if gated else .008)
     opt.init(params)
 
@@ -85,6 +152,20 @@ def train(BASE, OUT, experiment, gated):
             gate = 1 + mx.tanh(h[:,:-1] @ p["before"] + h[:,1:] @ p["after"])
             source = source * gate[:,:,None,:]
         edges = source @ p["right"][ids[:,1:]].swapaxes(-1,-2)
+        if variant == "refine":
+            logits = refine(mx, unary, edges, valid)
+            return ((mx.logsumexp(logits, axis=2) - logits[:,:,0]) * valid).sum() / valid.sum()
+        if second:
+            skip = p["far_left"][ids[:,:-2]] @ p["far_right"][ids[:,2:]].swapaxes(-1,-2)
+            alpha = unary[:,0,:,None] + edges[:,0] + unary[:,1,None,:]
+            gold = alpha[:,0,0]
+            for i in range(2, ids.shape[1]):
+                paths = alpha[:,:,:,None] + skip[:,i-2,:,None,:]
+                update = mx.logsumexp(paths, axis=1) + edges[:,i-1] + unary[:,i,None,:]
+                alpha = mx.where(valid[:,i,None,None], update, alpha)
+                increment = unary[:,i,0] + edges[:,i-1,0,0] + skip[:,i-2,0,0]
+                gold = gold + mx.where(valid[:,i], increment, 0.)
+            return (mx.logsumexp(alpha, axis=(1,2))-gold).sum()/valid.sum()
         alpha = unary[:,0]
         gold = unary[:,0,0]
         for i in range(1, ids.shape[1]):
@@ -132,13 +213,15 @@ def train(BASE, OUT, experiment, gated):
             if i%500==0:
                 print(epoch+1,i,len(batches),val.item(),flush=True)
         names = ["left","right"] + (["before","after"] if gated else [])
+        if second:
+            names += ["far_left", "far_right"]
         factors = [np.array(params[k]) for k in names]
-        stats = evaluate(model,rows,factors)
+        stats = evaluate(model,rows,factors,decode_refined if variant == "refine" else decode)
         print("dev",stats,flush=True)
         if stats["joint"] > best:
             best = stats["joint"]
             np.savez(OUT/"edges.npz",**dict(zip(names,factors)))
-            (OUT/"config.json").write_text(json.dumps(dict(base=BASE.name,k=K,rank=RANK,epoch=epoch+1,dev=stats)))
+            (OUT/"config.json").write_text(json.dumps(dict(base=BASE.name,k=K,rank=RANK,epoch=epoch+1,dev=stats,variant=variant,rows=len(train))))
 
 
 def test_full(BASE, OUT):
@@ -147,7 +230,8 @@ def test_full(BASE, OUT):
     with np.load(OUT/"edges.npz") as weights:
         factors = [weights[k] for k in weights.files]
     rows = list(records())
-    stats = evaluate(model, rows, factors)
+    variant = json.loads((OUT/"config.json").read_text()).get("variant")
+    stats = evaluate(model, rows, factors, decode_refined if variant == "refine" else decode)
     for name in ("global-small", "global-large"):
         reference = Predictor(ROOT/"private"/("cursor-"+name))
         stats[name] = sum("".join(c[v.argmax()] for c,v in reference.scores(k)) == t for k,t in rows)
@@ -160,14 +244,19 @@ if __name__ == "__main__":
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--base", choices=["wide","balanced"], default="balanced")
     parser.add_argument("--gated",action="store_true")
+    parser.add_argument("--adapt", choices=["control", "community", "second", "refine"])
     args = parser.parse_args()
+    if args.adapt:
+        args.gated = True
     if args.gated and args.base!="balanced":
         parser.error("gated uses the balanced Transformer")
     checkpoint = ROOT/"private"/("cursor-"+args.base)
     output = ROOT/"private"/("lattice" if args.base=="wide" else "lattice-balanced")
     if args.gated:
         output = ROOT/"private/lattice-gated"
+    if args.adapt:
+        output = ROOT / "private" / ("lattice-" + args.adapt)
     if args.test:
         test_full(checkpoint, output)
     else:
-        train(checkpoint, output, args.base, args.gated)
+        train(checkpoint, output, args.base, args.gated, args.adapt)

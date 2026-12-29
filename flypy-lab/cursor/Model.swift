@@ -124,12 +124,13 @@ final class CursorModel {
     let complete = buckets.count == (bytes.count + 1) / 2
     for (i, b) in buckets.enumerated() {
       var seen: Set<Character> = []
-      let order = b.chars.indices.sorted { logits[pos + $0] > logits[pos + $1] }.filter {
+      let readings = b.chars.indices.sorted { logits[pos + $0] > logits[pos + $1] }
+      let order = readings.filter {
         seen.insert(b.chars[$0]).inserted
       }
       if i == 0 { first = order.map { String(b.chars[$0]) } }
       if !complete || buckets.count == 1 { return ([], first) }
-      if let rank = config.rank, let k = config.topK, bytes.count.isMultiple(of: 2) {
+      if let rank = config.rank, let k = config.topK {
         let n = Int(config.nclasses)
         var gate = [Float](repeating: 0, count: rank)
         if i > 0 {
@@ -144,7 +145,8 @@ final class CursorModel {
           for r in 0..<rank { gate[r] = 1 + tanhf(gate[r]) }
         }
         var nextJoint: [(String,Float,Int)] = []
-        for index in order.prefix(k) {
+        // An unfinished syllable may have multiple readings of one character.
+        for index in readings.prefix(k) {
           let id = Int(b.offset) + index
           var best: Float = i == 0 ? 0 : -.infinity
           var text = ""

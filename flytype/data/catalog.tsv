@@ -11,7 +11,7 @@ pg24226	classical,history	原文	史记	Project Gutenberg 原文说明	sources/p
 pg24264	classical,novel	原文	红楼梦	Project Gutenberg 原文说明	sources/pg24264	https://www.gutenberg.org/ebooks/24264
 poetry	classical,poetry,prose	待清洗	唐诗 57607、宋诗 254248、宋词 21050，另含经史古文	仓库 MIT	sources/poetry	https://github.com/chinese-poetry/chinese-poetry
 tieba	forum,conversation,formatted	待核对	15318 条，含聊天模板	数据卡 Apache-2.0	sources/tieba	https://huggingface.co/datasets/roycehe/tieba
-tieba-posts	forum,conversation,gaming	待核对	105 个文件，5136 条帖子记录，2447 个不同链接	数据卡 MIT	sources/tieba-posts	https://huggingface.co/datasets/Orphanage/Baidu_Tieba_KangYaBeiGuo
+tieba-posts	forum,conversation,gaming	本机对照实验 40000 条	105 个文件，5136 条帖子记录，2447 个不同链接	数据卡 MIT	sources/tieba-posts	https://huggingface.co/datasets/Orphanage/Baidu_Tieba_KangYaBeiGuo
 v2ex	forum,tech,topic	待核对	2023 年 7 月采集，90458 条主题，未下载用户表	未标明	sources/v2ex	https://huggingface.co/datasets/networkcat/V2EX
 wiki	encyclopedia,modern	待清洗	230791 篇，中文 6 分片之一	CC BY-SA 3.0 / GFDL	sources/wiki	https://huggingface.co/datasets/wikimedia/wikipedia
 slang	lexicon,slang	待清洗	23972 行	待核对	sources/slang	https://github.com/liuhuanyong/DomainWordsDict
@@ -19,6 +19,6 @@ dulemon	conversation,persona	待清洗	训练 25401 段，验证和测试各 105
 xhs-comments	social,comment	待复核	3349 条，2026 年 3247 条	卡片 CC-BY-4.0	sources/xhs-comments	https://huggingface.co/datasets/everyinfra/xiaohongshu-notes-comments-sample-2026
 xhs-notes	social,note	待复核	10427 篇，2026 年 8107 篇	卡片 other，待核对	sources/xhs-notes	https://huggingface.co/datasets/FreshCrawl/rednote-xiaohongshu-notes
 weibo-comments	social,automotive	暂搁	2325 条，缺发布时间，主题偏自动驾驶	待核对	sources/weibo-comments	https://huggingface.co/datasets/liming65288/weibo-comments-v1
-bili-lyi	social,comment,tech	隔离	19120 行，单一 UP 主，混合原始划分，年份待核对	未标明	sources/bili-lyi	https://huggingface.co/datasets/theblackcat102/bilibili_comments_sharegpt
-rednote-pairs	social,comment	待复核	807 行，年份及回复来源待核对	卡片 Apache-2.0	sources/rednote-pairs	https://huggingface.co/datasets/Veylann/RednoteComment
-weibo-posts	social,post	暂搁	图文分类，年份待核对	卡片 Apache-2.0	sources/weibo-posts	https://huggingface.co/datasets/ejiaf/weibo_datasets
+bili-lyi	social,comment,tech	本机对照实验 40000 条	19120 行，单一 UP 主，混合原始划分，年份待核对	未标明	sources/bili-lyi	https://huggingface.co/datasets/theblackcat102/bilibili_comments_sharegpt
+rednote-pairs	social,comment	本机对照实验 4600 条	807 行，年份及回复来源待核对	卡片 Apache-2.0	sources/rednote-pairs	https://huggingface.co/datasets/Veylann/RednoteComment
+weibo-posts	social,post	本机对照实验 12483 条	图文分类，年份待核对	卡片 Apache-2.0	sources/weibo-posts	https://huggingface.co/datasets/ejiaf/weibo_datasets

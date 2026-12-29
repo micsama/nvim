@@ -7,7 +7,7 @@ from general.regression import DIR
 from general.review import read
 
 
-def cases():
+def cases(poetry=True):
     public = list(records())
     for k,t in public:
         yield "public-full","",k,t
@@ -20,6 +20,8 @@ def cases():
     for r in read(DIR/"ranked.jsonl"):
         if not r["manual"] and not r["edited"] and r["raw"][0]==r["suggestion"]:
             yield "weak-preservation",r["left"],r["keys"],r["raw"][0]
+    if not poetry:
+        return
     rng = random.Random(17)
     sample = []
     for i,line in enumerate((ROOT/"data/corpus/poetry.tsv").open()):

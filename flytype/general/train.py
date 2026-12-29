@@ -16,6 +16,10 @@ OUT = ROOT / "checkpoints" / "context-v1"
 D = 128
 DILATIONS = (1, 1, 2, 4)
 
+ADAPT = ("adapt-control", "adapt-community")
+BALANCED = ("balanced", "balanced-large")
+GLOBAL = ("global-small", "global-large", *BALANCED, *ADAPT)
+
 
 def codes(key):
     return [key[i : i + 2] for i in range(0, len(key), 2)]
@@ -106,7 +110,7 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
     if expanded:
         from itertools import chain
         files = ["extra.tsv"] if expanded is True else ["extra.tsv", "more.tsv"]
-        if expanded in ("balanced","balanced-large"):
+        if expanded in (*BALANCED, *ADAPT):
             files.append("balanced.tsv")
         if core is not None:
             core.extend(range(len(groups["train"])))
@@ -176,6 +180,24 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
     return batches, dev, mx.array(ids), config
 
 
+def adaptation(train, cfg, variant):
+    table = cfg["table"]
+    inputs = {code: i for i, code in enumerate(table)}
+    data = (ROOT / "data/corpus/community.tsv").read_text().splitlines()
+    rng = np.random.default_rng(71)
+    n = len(data)
+    rows = train[rng.choice(len(train), 2*n, replace=False)]
+    if variant != "control":
+        rows[n:, 0] = 0
+        rows[n:, 1] = -1
+        for row, line in zip(rows[n:], data):
+            _, keys, text = line.split("\t")
+            for j, (key, char) in enumerate(zip(codes(keys), text, strict=True)):
+                row[0, j] = inputs[key]
+                row[1, j] = table[key].index(char)
+    return rows
+
+
 def train(social=False, personal=False, cursor=False, trial=False, expanded=False):
     folder = OUT.with_name("social-v1") if social else OUT
     report = "social-training.json" if social else "general-training.json"
@@ -195,10 +217,13 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         assert not personal and social
         base = ROOT / "checkpoints/social-v1"
         windows = Windows(cfg, np.array(allowed))
-        if expanded in ("global-small","global-large","balanced","balanced-large"):
+        if expanded in GLOBAL:
             width = 512 if expanded in ("global-large","balanced-large") else 256
             cfg["transformer"]=dict(width=width,layers=4,heads=width//64,ffn=3*width)
             base = ROOT / "private" / {"balanced":"cursor-global-small","balanced-large":"cursor-global-large"}.get(expanded,"cursor-wide")
+            if expanded in ADAPT:
+                base = ROOT / "private/cursor-balanced"
+                train = adaptation(train, cfg, expanded.removeprefix("adapt-"))
             old=json.loads((base/"config.json").read_text())
             assert all(old[k]==cfg[k] for k in ("table","context_chars","initials","width","dilation"))
             model=ContextEncoder(windows.n+len(windows.initials)+len(windows.chars),cfg)
@@ -312,8 +337,10 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         core_data = train[core]
         meta.update(core_rows=len(core), width=D, dilation=list(DILATIONS))
     epochs = 1 if "transformer" in cfg else 3 if core is not None else 2 if trial or expanded else 8
-    if expanded in ("balanced","balanced-large"):
+    if expanded in BALANCED:
         epochs = 3
+    if expanded in ADAPT:
+        epochs = 2
     for epoch in range(epochs):
         if core is not None:
             if epoch == 1:
@@ -338,8 +365,10 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
                 0.0002,
                 0.0002,
             ][epoch]
-            if expanded in ("balanced","balanced-large"):
+            if expanded in BALANCED:
                 opt.learning_rate = [0.00008, 0.00005, 0.000025][epoch]
+            if expanded in ADAPT:
+                opt.learning_rate = [0.00004, 0.00002][epoch]
         else:
             rng.shuffle(train)
             batch_data = train
@@ -410,11 +439,11 @@ if __name__ == "__main__":
     )
     parser.add_argument("--trial", action="store_true", help="small cursor-v2 mixed-data trial")
     parser.add_argument("--expanded", action="store_true", help="transfer cursor-v2 to expanded public vocabulary")
-    parser.add_argument("--experiment", choices=["more","wide","long","staged","global-small","global-large","balanced","balanced-large"])
+    parser.add_argument("--experiment", choices=["more","wide","long","staged",*GLOBAL])
     args = parser.parse_args()
     if args.experiment:
         args.expanded = args.experiment
-        if args.experiment in ("wide","staged","global-small","global-large","balanced","balanced-large"):
+        if args.experiment in ("wide", "staged", *GLOBAL):
             D = 256
         if args.experiment == "long":
             DILATIONS = (1,1,2,4,8)

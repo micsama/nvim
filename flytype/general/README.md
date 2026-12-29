@@ -143,3 +143,31 @@ python -m general.script_model --architecture technical
 ```
 
 以上从仓库已有的 cursor-v2 初始化，重新训练。大模型追加三轮使用 `python -m general.train --experiment balanced-large`。压缩包只含主模型及混输训练所需的处理后数据、划分和可选日志，不含模型、优化器、原始语料、人工评审衍生文件。日志恢复到 private/feedback，使用 `FLY_FEEDBACK=private/feedback python -m general.comparison` 可查看试打统计。训练不读该目录。
+
+### 社区语料与联合解码对照
+
+先训练 balanced 和 lattice-gated。准备 data/downloads.tsv 中的 bili-lyi、rednote-pairs、tieba-posts 和 weibo-posts 源文件，以及 general.expand.exclusions 使用的预留集。执行以下命令生成本机实验数据。如果已有 community.tsv，直接从校验步骤开始。
+
+```sh
+python -m general.recent
+python -m general.community
+(cd data/corpus && shasum -a 256 -c ../community.sha256)
+for variant in control community second refine; do
+  python -m general.lattice --adapt "$variant"
+done
+for variant in adapt-control adapt-community; do
+  python -m general.train --experiment "$variant"
+done
+python -m general.check_lattice
+python -m general.joint_eval gated control community second refine
+python -m general.joint_eval gated --fuse balanced-large
+```
+
+community.tsv 存放来源、文体和原行位置，以及双拼码与中文片段。每源最多 4 万条，去掉重复文本、预留码、疑似推广和当前字表外的样本。混输片段仍保留在 comment-review.jsonl 中。B 站只有一个 UP 主，来源合并过原始划分且许可未标明。这里只做本机探索，不将数据和权重发布到 Git。基础迁移包独立于这组实验，迁移实验时另带 community.tsv 并核对 data/community.sha256。
+
+每组续训两轮，使用 194166 行。control 从原训练集无放回抽样，其他组保留相同的前 97083 行，后半换成社区数据。控制的是行数，各来源长度不同，实际字数略有差异。编码器从 cursor-balanced 起步，按开发集损失选轮次。解码器冻结此编码器，从 lattice-gated 起步，按开发集整句首选数选轮次。
+
+- community 保留动态一阶 CRF。second 新增间隔一个字的低秩关联，用连续两个字作状态求精确最优路径。
+- refine 用相邻位置候选的概率分布传递两轮消息，以逐字交叉熵训练。second 和 refine 仅在离线实验中使用。
+- --fuse 对两个编码器的逐字分数取均值，门控仍读取原小模型的隐藏状态。balanced-large 需另行训练。
+- joint_eval 默认只打印合计。单模型加 --replay 可生成三组公开输入供 CursorCheck 使用。个人复核与弱标签来自本机，缺少时省略。弱标签只衡量原输出保留率。

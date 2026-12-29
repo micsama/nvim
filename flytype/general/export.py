@@ -82,6 +82,8 @@ if cursor:
 if args.lattice:
     import numpy as np
     meta = json.loads((args.lattice/"config.json").read_text())
+    if meta.get("variant") in ("refine", "second"):
+        parser.error("This decoder currently supports offline evaluation only")
     assert meta["base"] == folder.name
     rows.update(checkpoint=args.lattice.name, rank=meta["rank"], topK=meta["k"])
     with np.load(args.lattice/"edges.npz") as edges, (out/"edges.bin").open("wb") as fp:
