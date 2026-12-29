@@ -46,11 +46,16 @@ final class TrialText: NSTextView {
   func update(_ effect: Effect) {
     guard let f = input?.frame else { return }
     let markTime = KeyTiming.now()
-    if !effect.text.isEmpty { insertText(effect.text, replacementRange: replacement) }
+    if !effect.text.isEmpty {
+      insertText(effect.text, replacementRange: replacement)
+      KeyTiming.sample.insert = KeyTiming.ms(markTime)
+    }
     if f.composing || effect.text.isEmpty {
+      let preeditStart = KeyTiming.now()
       setMarkedText(
         f.marked, selectedRange: NSRange(location: f.marked.utf16.count, length: 0),
         replacementRange: replacement)
+      KeyTiming.sample.preedit = KeyTiming.ms(preeditStart)
     }
     KeyTiming.sample.marked = KeyTiming.ms(markTime)
     guard !f.items.isEmpty else {

@@ -21,6 +21,28 @@ import Foundation
     }
     print("PASS  codes", readings.count, "pairs", pairs)
     try checkFeedback(root)
+    // Report coverage without making known ranking failures a build failure.
+    for (keys, expected, context) in [
+      ("xrrj", "渲染", "候选窗"), ("hcui", "耗时", "渲染"), ("yzhx", "优化", "模型"),
+    ] {
+      for left in ["", context] {
+        engine.clear()
+        engine.setCaretPrefix(left)
+        for c in keys { _ = engine.handle(String(c)) }
+        let first = engine.frame.items.first?.text ?? "-"
+        var rank = 0
+        while true {
+          let row = engine.frame
+          if let index = row.items.firstIndex(where: { $0.text == expected }) {
+            rank = row.page * row.columns + index + 1
+            break
+          }
+          if !row.hasNext { break }
+          _ = engine.handle("=")
+        }
+        print("case", left + "|" + keys, "first", first, expected, rank > 0 ? String(rank) : "missing")
+      }
+    }
     var times: [Double] = []
     var parity = 0
     var total = 0

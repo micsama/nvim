@@ -15,20 +15,34 @@ struct Frame {
   static let maxColumns = 9
   static let rowWidth: CGFloat = 600
   static let font = NSFont.systemFont(ofSize: 18)
+  // Basic Han ideographs use a full em in the system CJK font. Measure the
+  // advance once. Keep shaping mixed scripts and fallback glyphs with AppKit.
+  private static let hanAdvance = ("汉" as NSString).size(withAttributes: [.font: font]).width
   static func cellWidth(_ entry: Entry) -> CGFloat {
-    ceil((entry.text as NSString).size(withAttributes: [.font: font]).width) + 36
+    let units = entry.text.utf16
+    if units.allSatisfy({ (0x4E00...0x9FFF).contains($0) }) {
+      return ceil(hanAdvance * CGFloat(units.count)) + 36
+    }
+    return ceil((entry.text as NSString).size(withAttributes: [.font: font]).width) + 36
   }
 
   // Freeze the stride for this candidate pool so expanding, paging and
   // selecting by number all address the same entries.
   var columns = maxColumns
-  static func fittingColumns(_ entries: [Entry]) -> Int {
-    var remaining = rowWidth
-    for (i, entry) in entries.prefix(maxColumns).enumerated() {
-      remaining -= cellWidth(entry)
-      if remaining < 0 { return max(1, i) }
+  private(set) var firstWidths: [CGFloat] = []
+  mutating func fit(_ entries: [Entry]) {
+    columns = Self.maxColumns
+    firstWidths.removeAll(keepingCapacity: true)
+    var remaining = Self.rowWidth
+    for (i, entry) in entries.prefix(Self.maxColumns).enumerated() {
+      let width = Self.cellWidth(entry)
+      remaining -= width
+      if remaining < 0 {
+        columns = max(1, i)
+        return
+      }
+      firstWidths.append(width)
     }
-    return maxColumns
   }
   static let rows = 5
   // items is always the row addressed by 1…9, even with a larger visible grid.

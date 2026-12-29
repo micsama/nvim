@@ -59,7 +59,8 @@ private final class StripView: NSView {
     let budget = min(Frame.rowWidth, max(0, width - 10 - (paged ? 34 : 0)))
     var widths = Array(repeating: CGFloat(0), count: columns)
     for (i, entry) in items.enumerated() {
-      let w = Frame.cellWidth(entry)
+      let w = state.firstRow == 0 && state.firstWidths.indices.contains(i)
+        ? state.firstWidths[i] : Frame.cellWidth(entry)
       widths[i % state.columns] = max(widths[i % state.columns], w)
     }
     // Keep the columns aligned even as the row of selection keys moves.
@@ -99,6 +100,8 @@ private final class StripView: NSView {
   }
   override func draw(_ dirtyRect: NSRect) {
     guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    let start = KeyTiming.now()
+    defer { KeyTiming.onDraw?(KeyTiming.ms(start)) }
     pill(ctx, bounds, 12, skin.border)
     pill(ctx, bounds.insetBy(dx: 0.8, dy: 0.8), 11.5, skin.bg)
     let items = state.visible
@@ -251,10 +254,14 @@ extension CandidatePanel {
   }
   static func checkLayout() {
     let strip = StripView()
+    for text in ["汉", "渲染", "候选长度", "我们明天再去吧", "A股", "nViM", "𠀀"] {
+      let reference = ceil((text as NSString).size(withAttributes: [.font: Frame.font]).width) + 36
+      smokeCheck(Frame.cellWidth(Entry(text: text, engineIndex: 0)) == reference, "width " + text)
+    }
     for (word, count) in [("字", 9), ("自适应", 6), ("候选长度", 5)] {
       let pool = (0..<60).map { Entry(text: word, engineIndex: $0) }
       var row = Frame()
-      row.columns = Frame.fittingColumns(pool)
+      row.fit(pool)
       smokeCheck(row.columns == count, "unexpected column count for " + word)
       row.display(pool, target: 0, column: 0, top: 0, expanded: false)
       let size = strip.layout(row, 1120)

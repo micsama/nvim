@@ -64,7 +64,9 @@ final class CursorEngine: ConversionEngine {
     pool.insert(
       raw,
       at: sentences.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
-    frame.columns = Frame.fittingColumns(pool)
+    let measureStart = KeyTiming.now()
+    frame.fit(pool)
+    KeyTiming.sample.measure = KeyTiming.ms(measureStart)
     show(0, expanded: false)
     return Effect()
   }

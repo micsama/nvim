@@ -96,6 +96,8 @@ import AppKit
         let paced = mode == 2
         KeyTiming.fixedForTest = fixed
         var timings: [KeyTiming] = []
+        var draws: [Double] = []
+        if paced { KeyTiming.onDraw = { draws.append($0) } }
         for i in 0..<(paced ? 12 : 40) {
           autoreleasepool {
             let prefix = i % 2 == 0 ? "我们明天" : ""
@@ -114,6 +116,12 @@ import AppKit
         print(
           "AppKit, 50ms gap", paced, "fixed width", fixed, "keys", timings.count, "p50/p95/p99 ms",
           KeyTiming.summary(timings))
+        KeyTiming.onDraw = nil
+        if paced && !draws.isEmpty {
+          draws.sort()
+          print("draw callbacks", draws.count, "p50/p95/p99 ms",
+                [50, 95, 99].map { draws[draws.count * $0 / 100] })
+        }
         let slow = timings.enumerated().filter { $0.element.total >= 8 }
         if !slow.isEmpty {
           print(

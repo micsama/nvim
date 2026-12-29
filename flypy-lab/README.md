@@ -64,3 +64,9 @@ build/SwitchCheck
 - `cursor/` 包含推理引擎、码表、反馈记录和原生测试。
 - `results/` 保存当前版本的截图和验收记录。
 - `build/` 和 `models/` 由构建脚本生成。
+
+## 按键耗时复测
+
+按上面的切换测试编译 SwitchCheck。系统版开启本机反馈时，运行 `build/SwitchCheck --profile`，保持测试窗口前台。它切到 ABC 再切回小鹤，在自己的文本框中输入 18 轮 `womfmktmzdquba`，每键处理后等待 50 ms，每轮按 Esc 取消，不测确认上屏。结束后查看 `~/Library/Application Support/FlypyLab/Feedback/timing.json` 的更新时间和内容。每 128 个处理键覆盖一次，最后一个完整批次用于比较。
+
+各数组依次为 P50、P95、P99，单位毫秒。engine 包含测宽 measure，marked 包含组字 preedit 和提交 insert。未发生的步骤记 0，不能用全部按键的 insert 分位数推断单次上屏耗时。total 不含异步绘制和屏幕刷新。试打程序的 --smoke 单独报告候选窗 draw 回调，仍不等于按键到显示的延迟。

@@ -5,6 +5,9 @@ struct KeyTiming: Codable {
   var anchor = 0.0, screen = 0.0, theme = 0.0
   var context = 0.0, engine = 0.0, marked = 0.0, layout = 0.0, resize = 0.0, order = 0.0,
     total = 0.0
+  // measure is part of engine. insert and preedit are parts of marked.
+  var measure = 0.0, insert = 0.0, preedit = 0.0
+  static var onDraw: ((Double) -> Void)?
   static var sample = KeyTiming()
   static var fixedForTest = false
   static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
@@ -28,7 +31,8 @@ struct KeyTiming: Codable {
       ("anchor", \Self.anchor), ("screen", \Self.screen), ("theme", \Self.theme),
       ("total", \Self.total), ("context", \Self.context), ("engine", \Self.engine),
       ("marked", \Self.marked), ("layout", \Self.layout), ("resize", \Self.resize),
-      ("order", \Self.order),
+      ("order", \Self.order), ("measure", \Self.measure),
+      ("insert", \Self.insert), ("preedit", \Self.preedit),
     ] {
       let t = rows.map { $0[keyPath: k] }.sorted()
       result[name] = [50, 95, 99].map { (t[t.count * $0 / 100] * 1000).rounded() / 1000 }

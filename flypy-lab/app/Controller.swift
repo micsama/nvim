@@ -81,12 +81,15 @@ final class FlyInputController: IMKInputController {
     let markTime = KeyTiming.now()
     if !effect.text.isEmpty {
       client.insertText(effect.text, replacementRange: noRange)
+      KeyTiming.sample.insert = KeyTiming.ms(markTime)
       recent.note(effect.text)
     }
     if f.composing || effect.text.isEmpty {
+      let preeditStart = KeyTiming.now()
       client.setMarkedText(
         f.marked, selectionRange: NSRange(location: f.marked.utf16.count, length: 0),
         replacementRange: noRange)
+      KeyTiming.sample.preedit = KeyTiming.ms(preeditStart)
     }
     KeyTiming.sample.marked = KeyTiming.ms(markTime)
     display(f, client)
