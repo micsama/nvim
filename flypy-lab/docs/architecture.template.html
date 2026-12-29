@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小鹤双拼 · 引擎架构与整句实验</title>
+<style>
+:root{--paper:#f6f7f9;--fg:#192434;--muted:#586577;--edge:#dce2e9;--surface:white;--soft:#edf1f5;--blue:#185ac3;--bsoft:#e9f1ff;--green:#08745e;--gsoft:#def4ec;--amber:#974900;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--paper:#12161e;--fg:#e9eef8;--muted:#a4b2c4;--edge:#363f50;--surface:#1d2430;--soft:#2a3341;--blue:#8fbcff;--bsoft:#233855;--green:#6fe0b9;--gsoft:#173a35;--amber:#ffbe7a}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+main,header{width:min(1100px,92%);margin:auto}header,.row,.switch,.head,summary,nav,.brand,.pager{display:flex;align-items:center}
+header,.row,.head,summary{justify-content:space-between}header{height:70px;border-bottom:1px solid var(--edge)}.brand{font-size:17px;font-weight:650;gap:10px}.brand svg{width:34px;height:34px}
+a{color:inherit;text-decoration:none}a:hover{color:var(--blue)}nav{gap:22px;font-size:14px;color:var(--muted)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3.3vw,40px);letter-spacing:-.03em;line-height:1.3;margin-bottom:7px}
+h2{font-size:26px;letter-spacing:-.02em}p,small,.desc{color:var(--muted)}.row{gap:14px;flex-wrap:wrap}.hero{padding:35px 0 25px}.switch,.pager{gap:4px}
+.switch{background:var(--soft);border:1px solid var(--edge);padding:3px;border-radius:12px}
+button,select{color:inherit;font:inherit;cursor:pointer;border:0;background:transparent;border-radius:9px;padding:6px 16px;font-size:14px}
+button[aria-pressed=true]{color:var(--fg);background:var(--surface);box-shadow:0 1px 4px #101b301a;font-weight:600}button:not([aria-pressed=true]):hover,summary:hover{color:var(--blue)}
+button:focus-visible,summary:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#diagram{display:grid;gap:0 24px;grid-template-columns:1fr 1fr;position:relative}
+.now{--color:var(--blue);--tint:var(--bsoft)}.future{--color:var(--green);--tint:var(--gsoft)}
+.branch{display:grid;grid-template-rows:subgrid;grid-row:span 5;min-width:0;gap:0;position:relative}
+#diagram[data-mode=now] .future,#diagram[data-mode=future] .now{display:none}
+#diagram:not([data-mode=both]){grid-template-columns:1fr;max-width:760px;margin:auto}
+.head{padding:12px 19px;color:var(--color);background:var(--tint);border-radius:14px;gap:8px;flex-wrap:wrap}
+.head b{font-size:17px}.head span{font-size:13px;font-weight:550}
+details{padding:15px 18px;background:var(--surface);border:1px solid var(--edge);border-radius:14px;position:relative;margin-top:23px}
+details:before{content:"";position:absolute;top:-23px;left:50%;width:1px;height:18px;background:var(--color);opacity:.5}
+details:after{content:"";position:absolute;left:calc(50% - 3px);top:-12px;border:solid var(--color);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);width:6px;height:6px}
+details[open],details:hover{border-color:var(--color)}
+summary{list-style:none;cursor:pointer;gap:14px;height:100%}summary::-webkit-details-marker{display:none}details[open] summary{height:auto}
+summary:after{content:'+';font-size:21px;color:var(--muted);font-weight:300}details[open] summary:after{content:'−'}
+.step{background:var(--tint);color:var(--color);width:38px;height:38px;border-radius:11px;display:grid;place-items:center;flex-shrink:0}
+.step svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.copy{flex:1}strong{font-size:17px;line-height:1.4}.desc{display:block;font-size:14px;margin-top:3px}
+details p{font-size:14px;padding-top:11px;margin:12px 0 0 52px;border-top:1px solid var(--edge)}
+.note{font-size:14px;margin:18px 0 0;display:flex;align-items:baseline;gap:12px;color:var(--muted)}.note b{color:var(--fg);white-space:nowrap}
+#bench{margin-top:38px;padding:32px 0 16px;border-top:1px solid var(--edge)}.panel{margin:18px 0;border-radius:16px;border:1px solid var(--edge);background:var(--surface);overflow:hidden}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:13px 20px;text-align:left;font-size:14px}th{color:var(--muted);background:var(--soft);font-weight:500}
+td{border-top:1px solid var(--edge)}.bar{display:inline-block;background:var(--soft);width:clamp(50px,10vw,165px);height:7px;border-radius:9px;margin-right:10px;vertical-align:middle}.bar i{display:block;background:var(--blue);border-radius:9px;height:100%}td:nth-child(3) i{background:var(--green)}
+.caption{font-size:13px;line-height:1.8}.panel .row{padding:16px 20px}select,.pager button{background:var(--paper);border:1px solid var(--edge)}
+.pager button{padding:5px 13px}.pager span{min-width:66px;text-align:center;font:13px ui-monospace,monospace}
+.example{background:var(--soft);padding:18px 20px}.example b{font-size:22px}.example code{display:block;color:var(--muted);font-size:14px;margin-top:3px;overflow-wrap:anywhere}
+.result{display:grid;grid-template-columns:150px 1fr 94px;gap:8px;align-items:baseline;border-top:1px solid var(--edge);padding:12px 20px;font-size:14px}
+.result p{overflow-wrap:anywhere}.result em{font-style:normal;color:var(--amber)}.result .hit{color:var(--green)}.result b{color:var(--fg);font-weight:600}.result span:last-child{text-align:right}
+footer{padding:20px 0 40px;color:var(--muted);font-size:13px}#takeaway{color:var(--fg);font-weight:550;margin:14px 0 6px}
+@media(max-width:800px){.bar{display:none}.method{display:none}th,td{padding:10px}.hero{padding-top:24px}.result{grid-template-columns:1fr auto;padding:12px}.result p{grid-row:2;grid-column:span 2}summary{gap:9px}.step{display:none}details{padding:12px}details p{margin-left:0}.panel .row{padding:13px}.head{padding:12px}.desc{font-size:13px}#diagram{gap:0 12px}}
+@media(max-width:580px){#diagram{grid-template-columns:1fr;gap:24px}.branch{display:block}.step{display:grid}header{height:58px}nav{font-size:13px;gap:10px}.head{padding:10px 14px}.hero p{font-size:14px}.note{display:block}.note b{display:block}td,th{font-size:13px}.pager{margin-left:auto}}
+@media print{.switch,nav,.pager,select{display:none}.panel,.branch{break-inside:avoid}#bench{break-before:page}}
+</style>
+<header><a class="brand" href="#top"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#4385ed" d="M2 6 29 17 21 34Z"/><path fill="#2153a4" d="m21 34 8-17 2 11Z"/><path fill="#0c9b82" d="M21 34 42 6 35 30Z"/><path fill="#74c1be" d="m35 30 11-5-4 5Z"/><path fill="#2964b8" d="m21 34 14-4-7 12Z"/></svg>小鹤双拼</a><nav><a href="#diagram">架构</a><a href="#bench">整句实测</a><a href="#examples">逐句看</a></nav></header>
+<main id="top">
+<section class="row hero"><div><h1>从选词到整句解码</h1><p>保留原生预编辑和逐字选词，让模型有机会提出完整句子。</p></div>
+<div class="switch" id="mode" role="group" aria-label="查看架构"><button data-id="both" aria-pressed="true">并排对比</button><button data-id="now">当前</button><button data-id="future">目标</button></div></section>
+<div id="diagram" data-mode="both"></div>
+<div class="note"><b>点开节点看细节</b><span>两侧可同步展开。0.1.6 已通过试打窗口测试，系统输入源尚未安装。右侧是设计目标，多行候选和全码整句模型已接入左侧流程。</span></div>
+<section id="bench">
+<h2>真实回复上的变化</h2>
+<p>1,500 条微博留出回复与 1,500 条普通话例句。自动转码，完整输入，空前文。</p>
+<div class="panel"><table><thead><tr><th>样本</th><th>旧首选</th><th>新首选</th><th>修对 / 误改</th><th>新前 9 项</th></tr></thead><tbody>
+<tr><td>微博</td><td>547</td><td>691</td><td>172 / 28</td><td>797</td></tr>
+<tr><td>例句</td><td>657</td><td>762</td><td>158 / 53</td><td>870</td></tr></tbody></table></div>
+<p class="caption" style="margin-bottom:30px">取自 <a href="https://huggingface.co/datasets/thu-coai/lccc">LCCC-base</a> 和 <a href="https://tatoeba.org/zh-cn/downloads">Tatoeba</a>。只记录汇总结果。下方可逐句查看另两组固定样本。</p>
+<div class="row"><div><h2>模型能找回漏掉的句子吗？</h2><p>同一串正确键码，空前文。按整句完全一致计分。</p></div>
+<div class="switch" id="group" role="group" aria-label="切换样本"><button data-id="daily" aria-pressed="true">日常 32 句</button><button data-id="mdn">技术 96 句</button></div></div>
+<div class="panel"><table><thead><tr><th>方案</th><th>首选正确</th><th>前 9 项命中</th><th class="method">候选怎么来</th></tr></thead><tbody id="metrics"></tbody></table></div>
+<p id="takeaway"></p>
+<p class="caption">日常组为本次另写的诊断句，技术组取自 MDN 留出文档。两组都不含错键、英文和个人历史。旧版的单行基础候选是本轮对照。首选看第 1 项，前 9 项看最多 9 个结果中是否有目标句。仅供比较，不能推算日常准确率。</p>
+</section>
+<section id="examples"><h2>逐句查看</h2>
+<div class="panel"><div class="row"><select id="filter" aria-label="样本筛选"><option value="miss">当前首选有误</option><option value="new">实验找回的句子</option><option value="bad">双向改写误改</option><option value="all">全部样本</option></select><div class="pager"><button id="prev" aria-label="上一句">←</button><span id="index"></span><button id="next" aria-label="下一句">→</button></div></div><div id="example" aria-live="polite"></div></div>
+<p class="caption">每行加粗显示首选，后面是其余候选。「无输出」表示字表里没有可走的路径。实验使用的文字只来自示例和公开文档，网页不采集输入。</p></section>
+<footer>小鹤实验室　/　macOS　·　0.1.6　 ·　离线快照　 ·　<a href="../../flytype/data/sources.tsv">MDN 数据来源 ↗</a>　·　<a href="https://creativecommons.org/licenses/by-sa/2.5/">CC BY-SA 2.5</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const icons=[
+'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h1m4 0h1m4 0h1M6 12h1m4 0h1m4 0h1M8 15h8"/>',
+'<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
+'<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6 8.5l5 7M18 8.5l-5 7"/>',
+'<path d="m4 12 5 5L20 6"/>' ];
+const lanes=[
+['now','当前 · 0.1.6','Rime 提供首句',[
+['Swift 读取按键和光标前文','新一段输入开始时，取光标前同一行最多 20 个字符。','试打用 AppKit，系统输入源用 InputMethodKit，共用 ConversionEngine。宿主若不支持查询，就用本次上屏记录。光标前文只在本次组字时使用。试打窗口自绘候选，系统包默认使用 IMKCandidates。光标处通过 marked text 显示未提交内容。'],
+['小鹤双拼 → 基础候选','Rime 负责切分和组句，单字可以一直翻页。','420 个键码覆盖测试表内 41,851 个不同汉字。按等号可展开 5 行，每行最多 9 项，保留原始候选编号。英文原文、成语和领域词仍有独立处理。'],
+['整句推理 + 选词记忆','自训网络并行判断同音字，BypBERT 比较短候选。','训练用到 24 万条微博片段、普通话例句和技术文本。4 至 24 个完整音节可生成新候选，5 字起可调整首位。新版本能把选过的名字放在长句候选中。单字不抢首位，短词初次选中优先一天，连续确认最多延长到七天。'],
+['预编辑 → 上屏','ifyu → 陈yu → 陈昱，选完才写入正文。','中文后接中文标点。比如光标放在「如」后打 go，首选「果」，移到「通」后打 go，首选「过」。空格、标点和单字符退格会更新本次会话前文，最多保留 20 个字符。试打版关闭后忘记选择。']]],
+['future','目标 · 下一代引擎','模型提出整句',[
+['保留 Swift 外壳与按键接口','继续用系统预编辑、原有翻页和选词操作。','先完成真实应用的系统候选窗验证，覆盖鼠标选择、焦点切换、文本替换和撤销。仅更换引擎时也要回归这些交互。'],
+['并行编码 + 读音约束','模型看整串键码，码表保证逐字候选完整。','完整双拼走同音字约束。英文复制、错键对齐、半音节保留独立路径，避免强制两键切分。实验中的字级语言模型沿音节逐步搜索，作为并行模型的对照。'],
+['生成多条完整句子','联合比较整句、个人用词与原始英文。','先检查正确句子能否进入前 9 项，再测首选和误改。暂时保留传统解码，模型达标后再减少词库依赖。用户选词先做轻量记忆。'],
+['稳定显示 → 用户确认','保留生僻字入口，选词时不跳号。','端到端 P95 先争取低于 16 ms，再挑战 8 ms。需要从按键到实际显示的测量。预测超时应保留已经显示的候选。']]]];
+$('diagram').innerHTML=lanes.map(([id,title,tag,steps])=>'<section class="branch '+id+'"><div class="head"><b>'+title+'</b><span>'+tag+'</span></div>'+steps.map(([name,desc,detail],i)=>'<details><summary><span class="step"><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[i]+'</svg></span><span class="copy"><strong>'+name+'</strong><span class="desc">'+desc+'</span></span></summary><p>'+detail+'</p></details>').join('')+'</section>').join('');
+const branches=[...document.querySelectorAll('.branch')].map(el=>[...el.querySelectorAll('details')]);
+branches.forEach((items,n)=>items.forEach((el,i)=>el.ontoggle=()=>{if($('diagram').dataset.mode==='both')branches[1-n][i].open=el.open}));
+function controls(id,fn){const box=$(id);for(const b of box.children){b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')||'false');b.onclick=()=>{for(const s of box.children)s.setAttribute('aria-pressed',s===b);fn(b.dataset.id)}}}
+controls('mode',mode=>{let d=$('diagram');if(mode==='both'){const i=d.dataset.mode==='future'?1:0;branches[i].forEach((el,j)=>branches[1-i][j].open=el.open)}d.dataset.mode=mode});
+const data=__ROWS__;
+const methods=[['base','旧版基础解码','基础解码与词典'],['app','0.1.6 试打版','整句模型与基础解码融合'],['tiny','自训 Tiny','直接从按键输出 1 句'],['aligned','Tiny + 码表','并行计算同音字组合'],['lm','字级语言模型','按音节保留 9 条路径'],['refined','双向改写实验','逐字遮住首句，用左右文重选']];
+let rows=[],subset=[],pos=0;
+function fill(g){
+ rows=data.filter(r=>r.group===g);
+ const bar=n=>'<td><span class="bar"><i style="width:'+n*100/rows.length+'%"></i></span>'+n+' / '+rows.length+'</td>';
+ $('metrics').innerHTML=methods.map(([k,title,desc])=>'<tr><td>'+title+'</td>'+bar(rows.filter(r=>r[k][0]===r.target).length)+bar(rows.filter(r=>r[k].includes(r.target)).length)+'<td class="method">'+desc+'</td></tr>').join('');
+ $('takeaway').textContent=g==='daily'?'试打版首选多对 4 句，原本答对的 23 句都保住了。':'试打版首选修对 7 句，误改 7 句。前 9 项多覆盖了 11 句。';
+ filter();
+}
+function filter(){
+ const mode=$('filter').value;
+ subset=rows.filter(r=>mode==='all'||(mode==='miss'&&r.app[0]!==r.target)||(mode==='new'&&!r.base.includes(r.target)&&methods.slice(1).some(([k])=>r[k].includes(r.target)))||(mode==='bad'&&r.base[0]===r.target&&r.refined[0]!==r.target));
+ pos=0;show()
+}
+function show(){
+ const r=subset[pos];$('index').textContent=(r?pos+1:0)+' / '+subset.length;
+ if(!r){$('example').textContent='没有符合条件的样本';return}
+ $('example').innerHTML='<div class="example"><b>'+r.target+'</b><code>'+r.keys.match(/../g).join(' ')+'</code></div>'+methods.map(([k,title])=>{
+ const at=r[k].indexOf(r.target);
+ return '<div class="result"><span>'+title+'</span><p>'+r[k].map((w,i)=>i===0?'<b>'+w+'</b>':w).join('　')+(!r[k].length?'无输出':'')+'</p><span>'+(at<0?'<em>未命中</em>':'<em class="hit">第 '+(at+1)+' 项</em>')+'</span></div>'}).join('')
+}
+$('filter').onchange=filter;
+for(const [id,d] of [['prev',-1],['next',1]])$(id).onclick=()=>{if(subset.length){pos=(pos+d+subset.length)%subset.length;show()}};
+controls('group',fill);fill('daily');
+</script>
+</html>

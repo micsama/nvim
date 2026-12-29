@@ -1,0 +1,26 @@
+legal 420
+legal filter False per-document memory False
+{'correct_spans': 129, 'true_spans': 328, 'pred_spans': 244, 'zh_exact': 1796, 'zh': 1799, 'mixed_exact': 115, 'mixed': 292, 'new': 187, 'new_correct': 2, 'seen': 141, 'seen_correct': 127}
+span_F1 45.10% mixed_exact 39.38% zh_false_english 0.17%
+segmentation only (ms) p50 p95 p99 0.0682 0.1653 0.2168
+legal filter False per-document memory True
+{'correct_spans': 238, 'true_spans': 328, 'pred_spans': 287, 'zh_exact': 1796, 'zh': 1799, 'mixed_exact': 215, 'mixed': 292, 'new': 187, 'new_correct': 109, 'seen': 141, 'seen_correct': 129}
+span_F1 77.40% mixed_exact 73.63% zh_false_english 0.17%
+segmentation only (ms) p50 p95 p99 0.0679 0.1672 0.2174
+legal filter True per-document memory False
+{'correct_spans': 144, 'true_spans': 328, 'pred_spans': 326, 'zh_exact': 1796, 'zh': 1799, 'mixed_exact': 124, 'mixed': 292, 'new': 187, 'new_correct': 14, 'seen': 141, 'seen_correct': 130}
+span_F1 44.04% mixed_exact 42.47% zh_false_english 0.17%
+segmentation only (ms) p50 p95 p99 0.0674 0.1648 0.2123
+legal filter True per-document memory True
+{'correct_spans': 251, 'true_spans': 328, 'pred_spans': 327, 'zh_exact': 1796, 'zh': 1799, 'mixed_exact': 224, 'mixed': 292, 'new': 187, 'new_correct': 119, 'seen': 141, 'seen_correct': 132}
+span_F1 76.64% mixed_exact 76.71% zh_false_english 0.17%
+segmentation only (ms) p50 p95 p99 0.067 0.1633 0.21
+我希望外壳用起来和macOS原生输入法差不多 woxiwhwdkeysqildhemacosyruguurufaiabudo target ZZZZZZZZZZZZZZZZZZEEEEEZZZZZZZZZZZZZZZZ no terms ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZEZZZZ with terms ZZZZZZZZZZZZZZZZZZEEEEEZZZZZZZZZZZZZZZZ
+用Go写 ysgoxp target ZZEEZZ no terms ZZZZZZ with terms ZZZZZZ
+路过这里 lugoveli target ZZZZZZZZ no terms ZZZZZZZZ with terms ZZZZZZZZ
+这个UI vegeui target ZZZZEE no terms ZZZZZZ with terms ZZZZZZ
+时间 uijm target ZZZZ no terms ZZZZ with terms ZZZZ
+这个PR先别merge vegeprxmbpmerge target ZZZZEEZZZZEEEEE no terms ZZZZEZZZZZZZZZZ with terms ZZZZEEZZZZEEEEE
+用AI写 ysaixp target ZZEEZZ no terms ZZZZZZ with terms ZZZZZZ
+我爱你 woaini target ZZZZZZ no terms ZZZZZZ with terms ZZZZZZ
+这个bug修好了 vegebugxqhcle target ZZZZEEEZZZZZZ no terms ZZZZEZZZZZZZZ with terms ZZZZEZZZZZZZZ

@@ -1,0 +1,52 @@
+Packed local encoder bytes 34754080
+coverage 41851 characters 420 codes 50658 pairs 5826 pages 0 missing
+prefix n 你
+prefix ni 你
+prefix nih 你好
+prefix nihc 你好
+prefix nihcu 你好是
+prefix nihcui 你好是
+prefix nihcuij 你好世界
+prefix nihcuijp 你好世界
+prefix m 没
+prefix mk 名
+prefix mkt 明天
+prefix mktm 明天
+prefix n 你
+prefix ni 你
+prefix nim 你们
+prefix nimf 你们
+neural 如 ["果", "go", "过", "国", "郭", "锅", "裹", "過", "掴"]
+neural 通 ["过", "go", "国", "果", "郭", "锅", "裹", "過", "掴"]
+ah 昂
+didi 弟弟
+eg 鞥
+en 嗯
+hjmagslc 汗马功劳
+hzhz 吼吼
+iaJM 插件
+jihllmjibj 饥荒联机版
+jmjx 建家
+kevzqqjm 刻舟求剑
+kybh 捆绑
+macOS macOS
+mgyjrjln 梦魇燃料
+moyu 摸鱼
+nihc 你好
+nihcuijp 你好世界
+nvim nvim
+ui 是
+ujgldj 闪光弹
+uurufa 输入法
+uzvuddtu 守株待兔
+vsgo 中国
+vsgorf 中国人
+woxihrni 我喜欢你
+xnheulpb 小鹤双拼
+yijmuldn 一箭双雕
+ui pages ["是", "ui", "时", "事", "使", "市", "式", "试", "石"] ["十", "室", "师", "诗", "食", "史", "世", "实", "施"]
+partial  你好ui jp ["世界", "师姐", "时节", "十届", "视界", "是", "时", "事", "使"]
+preference ["时间", "事件", "实践", "世间", "是件", "始建", "尸检", "是", "时"] 事件
+learned ["哈基兔", "哈及图", "哈", "蛤", "虾", "铪", "吓", "呵", "奤"]
+Paced 7th key, 75 ms gap, engine only, P50 P95 P99 ms [1.842417, 3.182125, 3.897792]
+PASS 56303 checks. Engine only 3525 key updates. P50, P95, P99 ms [0.008042, 0.361458, 0.444292]

@@ -1,0 +1,4 @@
+results/cursor-row.png (746.0, 46.0) 9
+results/cursor-expanded.png (863.0, 202.0) 45
+AppKit synthetic keyDown to return, continuous, keys 560 p50 p95 p99 ms [0.5375829999999999, 13.10525, 13.954334]
+PASS  AppKit caret, half syllable, commit, punctuation, partial choice, expand, cancel, literal

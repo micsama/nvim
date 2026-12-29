@@ -1,0 +1,279 @@
+import AppKit
+
+// A normal local window for trying the same engine without registering an input source.
+final class TrialText: NSTextView {
+  #if CURSOR
+    let input = CursorEngine(log: FeedbackLog.live)
+  #else
+    let input = FlyEngine()
+  #endif
+  let list = CandidatePanel()
+  private let cursor = CursorContext()
+  var skin = 0
+  private let replacement = NSRange(location: NSNotFound, length: 0)
+  override func keyDown(with event: NSEvent) {
+    guard let key = token(event), let input else {
+      super.keyDown(with: event)
+      return
+    }
+    #if CURSOR
+      KeyTiming.sample = KeyTiming()
+      let start = KeyTiming.now()
+    #endif
+    let busy = input.frame.composing
+    if !busy {
+      input.setCaretPrefix(
+        cursor.read(
+          for: key, composing: false, secure: false,
+          selection: { self.selectedRange() },
+          substring: { range in
+            var actual = range
+            let result = self.attributedSubstring(forProposedRange: range, actualRange: &actual)
+            return actual == range ? result : nil
+          }))
+    }
+    #if CURSOR
+      let engineTime = KeyTiming.now()
+      KeyTiming.sample.context = KeyTiming.ms(start)
+    #endif
+    let result = input.handle(key)
+    #if CURSOR
+      KeyTiming.sample.engine = KeyTiming.ms(engineTime)
+    #endif
+    if busy || result.handled { update(result) }
+    if !result.handled { super.keyDown(with: event) }
+  }
+  func update(_ effect: Effect) {
+    guard let f = input?.frame else { return }
+    #if CURSOR
+      let markTime = KeyTiming.now()
+    #endif
+    if !effect.text.isEmpty { insertText(effect.text, replacementRange: replacement) }
+    if f.composing || effect.text.isEmpty {
+      setMarkedText(
+        f.marked, selectedRange: NSRange(location: f.marked.utf16.count, length: 0),
+        replacementRange: replacement)
+    }
+    #if CURSOR
+      KeyTiming.sample.marked = KeyTiming.ms(markTime)
+    #endif
+    guard !f.items.isEmpty else {
+      list.hide()
+      return
+    }
+    #if CURSOR
+      let locating = KeyTiming.now()
+    #endif
+    let anchor = firstRect(forCharacterRange: markedRange(), actualRange: nil)
+    #if CURSOR
+      KeyTiming.sample.anchor = KeyTiming.ms(locating)
+      let theming = KeyTiming.now()
+    #endif
+    let theme =
+      skin == 0
+      ? HostTheme.adaptive(
+        appearance: effectiveAppearance,
+        background: backgroundColor) : Skin.examples[skin - 1]
+    #if CURSOR
+      KeyTiming.sample.theme = KeyTiming.ms(theming)
+    #endif
+    list.show(
+      f, at: anchor, skin: theme,
+      turn: { [weak self] back in
+        guard let self, let input = self.input else { return }
+        self.update(input.handle(back ? "-" : "="))
+      }
+    ) { [weak self] i in
+      guard let self, let input = self.input else { return }
+      self.update(input.selectVisible(i))
+    }
+  }
+  func finish() {
+    if let input, input.frame.composing { update(input.handle("return")) }
+    list.hide()
+  }
+  override func mouseDown(with event: NSEvent) {
+    finish()
+    input?.leaveClient()
+    super.mouseDown(with: event)
+  }
+}
+
+private final class WindowBackground: NSView {
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.windowBackgroundColor.setFill()
+    dirtyRect.fill()
+  }
+}
+
+final class TrialWindow: NSObject, NSWindowDelegate {
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 710, height: 420),
+    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+  let editor = TrialText(frame: NSRect(x: 0, y: 0, width: 646, height: 224))
+  private func caption(_ text: String, y: CGFloat, size: CGFloat, bold: Bool = false) {
+    let t = NSTextField(labelWithString: text)
+    t.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    t.textColor = bold ? .labelColor : .secondaryLabelColor
+    t.frame = NSRect(x: 30, y: y, width: 652, height: size + 10)
+    window.contentView?.addSubview(t)
+  }
+  func setup() {
+    let bar = NSMenu()
+    let appMenu = NSMenu()
+    let first = NSMenuItem()
+    bar.addItem(first)
+    first.submenu = appMenu
+    appMenu.addItem(
+      withTitle: "退出小鹤试打", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let edit = NSMenu(title: "编辑")
+    let item = NSMenuItem()
+    bar.addItem(item)
+    item.submenu = edit
+    for (title, action, key) in [
+      ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("拷贝", "copy:", "c"), ("粘贴", "paste:", "v"),
+      ("全选", "selectAll:", "a"),
+    ] {
+      edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+    }
+    NSApp.mainMenu = bar
+    editor.allowsUndo = true
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    window.title = "小鹤实验室 · 本地试打 " + version
+    window.delegate = self
+    window.isReleasedWhenClosed = false
+    window.center()
+    window.contentView = WindowBackground(frame: NSRect(x: 0, y: 0, width: 710, height: 420))
+    #if CURSOR
+      window.title = "小鹤前文 · " + version
+      window.titlebarAppearsTransparent = true
+      let emblem = NSImageView(frame: NSRect(x: 30, y: 355, width: 32, height: 32))
+      emblem.image =
+        NSImage(systemSymbolName: "feather", accessibilityDescription: "小鹤")
+        ?? NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "小鹤")
+      emblem.contentTintColor = .controlAccentColor
+      emblem.imageScaling = .scaleProportionallyUpOrDown
+      window.contentView?.addSubview(emblem)
+      let title = NSTextField(labelWithString: "小鹤前文")
+      title.font = .systemFont(ofSize: 22, weight: .semibold)
+      title.frame = NSRect(x: 70, y: 354, width: 230, height: 34)
+      window.contentView?.addSubview(title)
+      caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 318, size: 13)
+    #else
+      caption("小鹤双拼", y: 357, size: 24, bold: true)
+      caption(
+        "切到 ABC 键盘后试试  nihcuijp  你好世界     jihl  饥荒     ujgldj  闪光弹     回车  原文上屏", y: 318, size: 14
+      )
+    #endif
+    let menu = NSSegmentedControl(
+      labels: ["自动"] + Skin.examples.map(\.name), trackingMode: .selectOne, target: self,
+      action: #selector(change(_:)))
+    menu.frame = NSRect(x: 405, y: 355, width: 276, height: 32)
+    menu.selectedSegment = 0
+    window.contentView?.addSubview(menu)
+    let sc = NSScrollView(frame: NSRect(x: 30, y: 75, width: 650, height: 230))
+    sc.hasVerticalScroller = true
+    #if CURSOR
+      sc.borderType = .noBorder
+      sc.wantsLayer = true
+      sc.layer?.cornerRadius = 14
+      sc.layer?.cornerCurve = .continuous
+      sc.layer?.masksToBounds = true
+      sc.layer?.borderColor = NSColor.gray.withAlphaComponent(0.25).cgColor
+      sc.layer?.borderWidth = 1
+      sc.frame = NSRect(x: 30, y: 89, width: 650, height: 213)
+    #else
+      sc.borderType = .bezelBorder
+    #endif
+    editor.font = .systemFont(ofSize: 21)
+    editor.isRichText = false
+    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false
+    editor.isVerticallyResizable = true
+    editor.autoresizingMask = [.width]
+    editor.textContainer?.widthTracksTextView = true
+    editor.maxSize = NSSize(width: 650, height: CGFloat.greatestFiniteMagnitude)
+    editor.textContainerInset = NSSize(width: 13, height: 13)
+    sc.documentView = editor
+    window.contentView?.addSubview(sc)
+    #if CURSOR
+      caption(
+        "空格  确认       1–9  选字       =  展开       −  上移       回车  原文       Esc  收起或取消", y: 53,
+        size: 12.5)
+      let state = NSTextField(labelWithString: "记录选词和前文")
+      state.font = .systemFont(ofSize: 13, weight: .medium)
+      state.frame = NSRect(x: 72, y: 18, width: 116, height: 21)
+      window.contentView?.addSubview(state)
+      toggle.frame = NSRect(x: 28, y: 17, width: 38, height: 24)
+      toggle.controlSize = .small
+      toggle.state = FeedbackLog.live?.enabled == false ? .off : .on
+      toggle.target = self
+      toggle.action = #selector(toggleLog(_:))
+      window.contentView?.addSubview(toggle)
+      details.frame = NSRect(x: 190, y: 18, width: 370, height: 20)
+      details.font = .systemFont(ofSize: 12)
+      details.textColor = .secondaryLabelColor
+      window.contentView?.addSubview(details)
+      refreshStatus()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(refreshStatus), name: Notification.Name("FlyFeedbackFailed"),
+        object: nil)
+      let open = NSButton(
+        title: "查看日志",
+        image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil) ?? NSImage(),
+        target: self, action: #selector(reveal))
+      open.frame = NSRect(x: 573, y: 12, width: 110, height: 32)
+      open.bezelStyle = .rounded
+      window.contentView?.addSubview(open)
+    #else
+      caption("= 展开下移    − 上移    1–9 选当前行    空格确认    回车原文    Esc 收起或取消", y: 37, size: 13)
+      caption("仅在此窗口试打，关闭后不保存内容或选词偏好。", y: 13, size: 12)
+    #endif
+  }
+  #if CURSOR
+    private let toggle = NSSwitch()
+    private let details = NSTextField(labelWithString: "")
+    @objc private func refreshStatus() {
+      let log = FeedbackLog.live
+      toggle.state = log?.enabled == false ? .off : .on
+      details.stringValue =
+        log?.errorMessage != nil
+        ? "写入失败，已暂停" : toggle.state == .on ? "本机明文保存 · 最多 8 字前文" : "试打记录已暂停"
+    }
+    @objc func toggleLog(_ sender: NSSwitch) {
+      FeedbackLog.live?.enabled = sender.state == .on
+      refreshStatus()
+      window.makeFirstResponder(editor)
+    }
+    @objc func reveal() {
+      guard let log = FeedbackLog.live else { return }
+      do {
+        try log.prepare()
+        NSWorkspace.shared.open(log.folder)
+      } catch { NSAlert(error: error).runModal() }
+    }
+  #endif
+  func present() {
+    setup()
+    window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(editor)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  @objc func change(_ sender: NSSegmentedControl) {
+    editor.skin = sender.selectedSegment
+    window.makeFirstResponder(editor)
+    if editor.input?.frame.composing == true { editor.update(Effect()) }
+  }
+  func windowDidResignKey(_ notification: Notification) {
+    editor.finish()
+    editor.input?.leaveClient()
+  }
+  func windowWillClose(_ notification: Notification) {
+    editor.list.hide()
+    #if CURSOR
+      FeedbackLog.live?.flush()
+    #endif
+    NSApp.terminate(nil)
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "full": {
+    "n": 3128,
+    "app": 1523,
+    "v1": 1513,
+    "v2": 1492,
+    "v2_top3": 1931,
+    "v2_top9": 2231,
+    "gained": 244,
+    "lost": 275
+  },
+  "complete": {
+    "n": 3128,
+    "empty": 1611,
+    "left": 2206,
+    "left_keys": 2157,
+    "other": 1582,
+    "empty3": 2203,
+    "left3": 2609,
+    "gained": 671,
+    "lost": 76
+  },
+  "complete_one": {
+    "n": 1120,
+    "empty": 617,
+    "left": 944,
+    "left_keys": 915,
+    "other": 622,
+    "empty3": 885,
+    "left3": 1053,
+    "gained": 352,
+    "lost": 25
+  },
+  "complete_unseen": {
+    "n": 2649,
+    "empty": 1279,
+    "left": 1770,
+    "left_keys": 1728,
+    "other": 1257,
+    "empty3": 1795,
+    "left3": 2141,
+    "gained": 560,
+    "lost": 69
+  },
+  "partial": {
+    "n": 3128,
+    "empty": 703,
+    "left": 1354,
+    "left_keys": 1278,
+    "other": 752,
+    "empty3": 1148,
+    "left3": 1839,
+    "gained": 714,
+    "lost": 63
+  },
+  "partial_one": {
+    "n": 1120,
+    "empty": 164,
+    "left": 627,
+    "left_keys": 566,
+    "other": 218,
+    "empty3": 303,
+    "left3": 796,
+    "gained": 492,
+    "lost": 29
+  },
+  "partial_unseen": {
+    "n": 2649,
+    "empty": 548,
+    "left": 1055,
+    "left_keys": 993,
+    "other": 601,
+    "empty3": 914,
+    "left3": 1459,
+    "gained": 550,
+    "lost": 43
+  },
+  "complete_multi": {
+    "n": 2008,
+    "empty": 994,
+    "left": 1262,
+    "left_keys": 1242,
+    "other": 960,
+    "empty3": 1318,
+    "left3": 1556,
+    "gained": 319,
+    "lost": 51
+  },
+  "partial_multi": {
+    "n": 2008,
+    "empty": 539,
+    "left": 727,
+    "left_keys": 712,
+    "other": 534,
+    "empty3": 845,
+    "left3": 1043,
+    "gained": 222,
+    "lost": 34
+  },
+  "epoch": 8
+}

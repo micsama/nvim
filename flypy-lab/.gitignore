@@ -1,0 +1,12 @@
+__pycache__/
+.ruff_cache/
+bin/
+data/corpus/
+data/confirm/
+data/examples.jsonl
+models/
+results/replay-*
+
+vendor/
+build/
+*.jsonl

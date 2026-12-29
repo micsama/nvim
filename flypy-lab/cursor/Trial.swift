@@ -1,0 +1,110 @@
+import AppKit
+
+@main struct CursorTrial {
+  @MainActor static func main() {
+    let app = NSApplication.shared
+    let window = TrialWindow()
+    let edit = window.editor
+    guard let engine = edit.input else { smokeFailure("Missing cursor model") }
+    if CommandLine.arguments.contains("--smoke") {
+      window.setup()
+      window.window.makeFirstResponder(edit)
+      func press(_ key: String, _ code: UInt16 = 0) {
+        guard
+          let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.window.windowNumber, context: nil, characters: key,
+            charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)
+        else { smokeFailure("test event") }
+        edit.keyDown(with: event)
+      }
+      for (left, want) in [("如", "果"), ("通", "过")] {
+        edit.string = "🪶" + left + "右边"
+        edit.setSelectedRange(NSRange(location: 3, length: 0))
+        press("g")
+        smokeCheck(edit.hasMarkedText() && engine.frame.items.first != nil)
+        press("o")
+        smokeCheck(engine.frame.items.first?.text == want, "context " + left)
+        press(" ", 49)
+        smokeCheck(edit.string == "🪶" + left + want + "右边")
+      }
+      edit.string = ""
+      edit.setSelectedRange(NSRange(location: 0, length: 0))
+      for c in "nihcuijp" { press(String(c)) }
+      press(" ", 49)
+      press(",")
+      smokeCheck(edit.string == "你好世界，", edit.string)
+      for c in "ifyu" { press(String(c)) }
+      guard let i = engine.frame.items.firstIndex(where: { $0.text == "陈" }) else {
+        smokeFailure("first character selection")
+      }
+      press(String(i + 1))
+      smokeCheck(edit.hasMarkedText() && edit.string.hasSuffix("陈yu"), edit.string)
+      press("=")
+      smokeCheck(engine.frame.expanded)
+      press("", 53)
+      smokeCheck(!engine.frame.expanded)
+      press("", 53)
+      smokeCheck(edit.string == "你好世界，", edit.string)
+      for c in "nViM" { press(String(c)) }
+      press("", 36)
+      smokeCheck(edit.string == "你好世界，nViM")
+      edit.string = "我们明天"
+      edit.setSelectedRange(NSRange(location: 4, length: 0))
+      for c in "zdquba" { press(String(c)) }
+      do {
+        try edit.list.snapshot(to: "results/cursor-row.png")
+        press("=")
+        try edit.list.snapshot(to: "results/cursor-expanded.png")
+        press("", 53)
+        press("", 53)
+        if let view = window.window.contentView,
+          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: rep)
+          try rep.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: "results/cursor-trial.png"))
+        }
+      } catch { smokeFailure(error.localizedDescription) }
+      for mode in [0, 1, 2] {
+        let fixed = mode == 1
+        let paced = mode == 2
+        KeyTiming.fixedForTest = fixed
+        var timings: [KeyTiming] = []
+        for i in 0..<(paced ? 12 : 40) {
+          autoreleasepool {
+            let prefix = i % 2 == 0 ? "我们明天" : ""
+            edit.string = prefix
+            edit.setSelectedRange(NSRange(location: prefix.utf16.count, length: 0))
+            for key in "womfmktmzdquba" {
+              if paced { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+              let start = DispatchTime.now().uptimeNanoseconds
+              press(String(key))
+              KeyTiming.sample.total = KeyTiming.ms(start)
+              timings.append(KeyTiming.sample)
+            }
+            press("", 53)
+          }
+        }
+        print(
+          "AppKit, 50ms gap", paced, "fixed width", fixed, "keys", timings.count, "p50/p95/p99 ms",
+          KeyTiming.summary(timings))
+        let slow = timings.enumerated().filter { $0.element.total >= 8 }
+        if !slow.isEmpty {
+          print(
+            "slow by position",
+            Dictionary(grouping: slow, by: { $0.offset % 14 }).mapValues { $0.count })
+          print("slow breakdown", KeyTiming.summary(slow.map { $0.element }))
+        }
+      }
+      print(
+        "PASS  AppKit caret, half syllable, commit, punctuation, partial choice, expand, cancel, literal"
+      )
+      return
+    }
+    app.setActivationPolicy(.regular)
+    window.present()
+    withExtendedLifetime(window) { app.run() }
+    FeedbackLog.live?.flush()
+  }
+}

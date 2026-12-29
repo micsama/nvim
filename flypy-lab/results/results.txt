@@ -1,0 +1,9 @@
+train/test 3874 2091 English vocab 119
+local ngrams: False feature count: 343
+{'correct_spans': 127, 'true_spans': 328, 'pred_spans': 245, 'zh_exact': 1794, 'zh': 1799, 'mixed_exact': 115, 'mixed': 292, 'new': 187, 'new_correct': 4, 'seen': 141, 'seen_correct': 123}
+span_F1 44.33% mixed_exact 39.38% zh_false_english 0.28%
+per-clause segmentation only (ms) p50 p95 p99 0.03 0.0786 0.1045
+local ngrams: True feature count: 3002
+{'correct_spans': 129, 'true_spans': 328, 'pred_spans': 244, 'zh_exact': 1796, 'zh': 1799, 'mixed_exact': 115, 'mixed': 292, 'new': 187, 'new_correct': 2, 'seen': 141, 'seen_correct': 127}
+span_F1 45.10% mixed_exact 39.38% zh_false_english 0.17%
+per-clause segmentation only (ms) p50 p95 p99 0.0671 0.1617 0.2096

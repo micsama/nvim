@@ -1,0 +1,156 @@
+import Foundation
+
+/// One record per confirmed Chinese conversion. Only the context actually passed to the encoder is included.
+final class FeedbackLog {
+  struct Pick: Codable {
+    let left: String
+    let keys: String
+    let query: String
+    let text: String
+    let rank: Int
+    let top: [String]
+  }
+  struct Event: Codable {
+    let id: UUID
+    let time: Date
+    let model: String
+    var version: String? =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    let picks: [Pick]?
+    let edits: Int?
+    let action: String
+  }
+
+  static let live: FeedbackLog? = {
+    guard !CommandLine.arguments.contains("--smoke") else { return nil }
+    let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("FlypyLab/Feedback", isDirectory: true)
+    let trial = Bundle.main.bundleIdentifier == "local.flypylab.CursorTrial"
+    return FeedbackLog(
+      folder: root, name: trial ? "trial" : "ime", defaults: .standard, initial: true)
+  }()
+  let folder: URL
+  let file: URL
+  private let defaults: UserDefaults?
+  private let writer = DispatchQueue(label: "local.flypy.feedback", qos: .utility)
+  private(set) var revision = 0
+  private(set) var errorMessage: String?
+  var enabled: Bool {
+    didSet {
+      revision += 1
+      defaults?.set(enabled, forKey: "feedbackEnabled")
+      if enabled { errorMessage = nil }
+    }
+  }
+
+  init(folder: URL, name: String, defaults: UserDefaults? = nil, initial: Bool = true) {
+    self.folder = folder
+    self.file = folder.appendingPathComponent(name + ".jsonl")
+    self.defaults = defaults
+    enabled = defaults?.object(forKey: "feedbackEnabled") as? Bool ?? initial
+  }
+  func prepare() throws {
+    try FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+  }
+  func append(_ event: Event) {
+    guard enabled else { return }
+    writer.async {
+      do {
+        try self.prepare()
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var line = try encoder.encode(event)
+        line.append(10)
+        let fd = open(self.file.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: line)
+        try file.close()
+      } catch {
+        DispatchQueue.main.async {
+          self.errorMessage = error.localizedDescription
+          self.enabled = false
+          NotificationCenter.default.post(name: Notification.Name("FlyFeedbackFailed"), object: nil)
+        }
+      }
+    }
+  }
+  func timing(_ rows: [KeyTiming]) {
+    writer.async {
+      guard let bytes = try? JSONEncoder().encode(KeyTiming.summary(rows)) else { return }
+      try? self.prepare()
+      try? bytes.write(to: self.folder.appendingPathComponent("timing.json"), options: .atomic)
+    }
+  }
+  func flush() { writer.sync {} }
+}
+
+/// Per client. Keep segments only until the whole choice is committed.
+final class FeedbackSession {
+  let log: FeedbackLog
+  private var revision: Int
+  private var picks: [FeedbackLog.Pick] = []
+  private var edits = 0
+  private var last: (id: UUID, at: TimeInterval)?
+  private var skip = false
+
+  init(_ log: FeedbackLog) {
+    self.log = log
+    revision = log.revision
+  }
+  func reset() {
+    picks = []
+    edits = 0
+    skip = false
+    last = nil
+    revision = log.revision
+  }
+  func begin() {
+    if revision != log.revision { reset() }
+    skip = !log.enabled
+    last = nil
+  }
+  func erase(composing: Bool) {
+    if composing {
+      edits += 1
+      return
+    }
+    if let last, log.enabled, revision == log.revision,
+      ProcessInfo.processInfo.systemUptime - last.at < 2
+    {
+      log.append(
+        .init(
+          id: last.id, time: Date(), model: "cursor-v2", picks: nil, edits: nil, action: "backspace"
+        ))
+    }
+    reset()
+  }
+  func pick(context: String, keys: String, entry: Entry, rank: Int, pool: [Entry]) {
+    guard !skip, log.enabled, revision == log.revision,
+      entry.text.allSatisfy({ $0.isIdeograph })
+    else {
+      skip = true
+      return
+    }
+    let top = pool.prefix(9).map(\.text).filter { $0.allSatisfy { $0.isIdeograph } }
+    picks.append(
+      .init(
+        left: context, keys: String(keys.prefix(entry.engineIndex)).lowercased(),
+        query: keys.lowercased(), text: entry.text,
+        rank: rank, top: top))
+  }
+  func finish(_ text: String, action: String) {
+    guard log.enabled, !skip, revision == log.revision, !picks.isEmpty,
+      picks.map(\.text).joined() == text
+    else {
+      reset()
+      return
+    }
+    let id = UUID()
+    log.append(
+      .init(id: id, time: Date(), model: "cursor-v2", picks: picks, edits: edits, action: action))
+    reset()
+    last = (id, ProcessInfo.processInfo.systemUptime)
+  }
+}

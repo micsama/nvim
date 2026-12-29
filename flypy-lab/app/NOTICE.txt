@@ -1,0 +1,26 @@
+librime 1.19.0, RIME Developers. https://github.com/rime/librime
+pinyin_simp, derived from Android PinyinIME. https://github.com/rime/rime-pinyin-simp
+Modified locally for the en mapping and extra vocabulary. See dict-LICENSE.
+Xiaohe layout by 鶴, Rime schema by 佛振. https://github.com/rime/rime-double-pinyin
+Only the spelling rules are used, with no auxiliary code or reverse lookup.
+
+Optional BypBERT-tiny-zh-v1 by eebyp, https://huggingface.co/eebyp/BypBERT-tiny-zh-v1
+Repacked without fine-tuning for local inference. Apache 2.0, see BypBERT-LICENSE.
+
+Four-character idiom readings from phrase-pinyin-data, zdic_cybs.txt (MIT).
+https://github.com/mozillazg/phrase-pinyin-data
+Filtered, deduplicated and normalized to untoned pinyin. See phrases-LICENSE.
+
+Additional single-character readings from pypinyin 0.55.0 (MIT).
+https://github.com/mozillazg/python-pinyin
+Unaccented, filtered and deduplicated. See pypinyin-LICENSE.
+
+Local parallel syllable encoder, trained with FlyType on cleaned text.
+LCCC-base subset, Huang et al., A Large-Scale Chinese Short-Text Conversation Dataset.
+https://huggingface.co/datasets/thu-coai/lccc and https://github.com/thu-coai/CDial-GPT
+Public Weibo dialogue release. See LCCC-LICENSE for the project notice.
+Tatoeba Mandarin sentences and contributors, https://tatoeba.org/zh-cn/downloads
+CC BY 2.0 FR. Contributors and transformations in contributors.txt.
+MDN contributors, Chinese JavaScript Guide. Sources listed in sources.tsv.
+Chinese runs extracted and converted to Xiaohe key pairs, CC BY-SA 2.5.
+https://creativecommons.org/licenses/by-sa/2.5/

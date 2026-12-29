@@ -1,0 +1,10 @@
+pure zh total 32514 gold missing 0 single choice 2874 ambiguous and covered 29640 freq acc 0.6736
+pure zh total 18105 gold missing 180 single choice 1686 ambiguous and covered 16239 freq acc 0.6484
+pure zh total 17342 gold missing 312 single choice 1682 ambiguous and covered 15348 freq acc 0.5978
+current params 159456 shape (304, 21)
+best epoch 4 dev 0.8094 test 0.7659 elapsed 1.76
+keys params 159456 shape (304, 21)
+best epoch 8 dev 0.8862 test 0.8514 elapsed 1.96
+context params 159456 shape (304, 21)
+best epoch 8 dev 0.9081 test 0.8757 elapsed 1.96
+one decision warm ms p50 p95 p99 [0.010604   0.0137131  0.02316642]

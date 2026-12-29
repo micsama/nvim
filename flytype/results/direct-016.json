@@ -1,0 +1,58 @@
+{
+  "weibo": {
+    "n": 1500,
+    "base": 547,
+    "current": 691,
+    "direct": 698,
+    "current3": 797,
+    "direct3": 902,
+    "current9": 797,
+    "direct9": 1076,
+    "gain": 125,
+    "loss": 118,
+    "no_path": 0,
+    "reachable": 1500
+  },
+  "tatoeba": {
+    "n": 1500,
+    "base": 657,
+    "current": 762,
+    "direct": 746,
+    "current3": 870,
+    "direct3": 948,
+    "current9": 870,
+    "direct9": 1082,
+    "gain": 101,
+    "loss": 117,
+    "no_path": 0,
+    "reachable": 1498
+  },
+  "daily": {
+    "n": 32,
+    "base": 23,
+    "current": 27,
+    "direct": 30,
+    "current3": 29,
+    "direct3": 31,
+    "current9": 29,
+    "direct9": 31,
+    "gain": 4,
+    "loss": 1,
+    "no_path": 0,
+    "reachable": 32
+  },
+  "mdn": {
+    "n": 96,
+    "base": 43,
+    "current": 43,
+    "direct": 39,
+    "current3": 54,
+    "direct3": 54,
+    "current9": 54,
+    "direct9": 64,
+    "gain": 8,
+    "loss": 12,
+    "no_path": 0,
+    "reachable": 96
+  }
+}

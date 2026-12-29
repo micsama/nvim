@@ -1,0 +1,36 @@
+{
+  "stats": {
+    "test": {
+      "dialogs": 10000,
+      "samples": 8206,
+      "characters": 78405,
+      "replies": 8206,
+      "mixed": 817,
+      "duplicate_or_reserved": 732
+    },
+    "dev": {
+      "dialogs": 20000,
+      "samples": 15928,
+      "characters": 152876,
+      "replies": 15928,
+      "duplicate_or_reserved": 2916,
+      "mixed": 1623
+    },
+    "train": {
+      "dialogs": 132000,
+      "samples": 242437,
+      "characters": 2439832,
+      "replies": 142878,
+      "duplicate_or_reserved": 39514,
+      "mixed": 16119
+    }
+  },
+  "sha256": {
+    "train.footer": "d1d665fc13820457116447b7c36323eb8994cd8bf67adaf713486f4eaa9b8e89",
+    "train.part": "032a6fcbb103124ed38cc8065130fb065a200ac3e6665d53bf9018897e802b79",
+    "validation.parquet": "f5f0234397a578b7bfac6865016a36dbc43779ea61c42f2429442dcb7b0256e7",
+    "test.parquet": "aa0d0493016ab7fef1790d4482a50195fcfa9773e52e31c44791e830954f136b",
+    "social.tsv": "cdef3e6c4bcb77a84f53cbef9f0c4872ac78429860cae0cc0a7fc5f711c7b2a2",
+    "mixed.tsv": "1f7c714ef1734277ef82d768b2d908302f93039fc23691649e45fec818ea5bc0"
+  }
+}

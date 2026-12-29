@@ -1,0 +1,14 @@
+idioms 64 first before/after 37 64 top9 64 gains/losses 27 0
+misses []
+mdn4 12000 first before/after 4460 4461 top9 4461 gains/losses 1 0
+mdn2 comparable 6623 different 4245
+joint/split first 2010 1578 split gains/losses 531 963
+joint vs merged, top9 2312 2470 added 1135 changed first 0
+observation cc joint 草 split - options ['草', '操', '曹']
+observation wocc joint 我草 split 我操 options ['我草', '我操', '我']
+observation didi joint 弟弟 split 地底 options ['弟弟', '低低', '滴滴']
+observation dididi joint 地弟弟 split - options ['地弟弟', '弟弟', '低低']
+observation hzhz joint 吼吼 split 后后 options ['吼吼', '厚厚', '后']
+observation hajimi joint 哈机密 split - options ['哈机密', '哈', '蛤']
+observation vfdujxdu joint 真独家读 split - options ['真独家读', '真', '镇']
+observation hjmagslc joint 汗马功劳 split - options ['汗马功劳', '悍马', '汗']
