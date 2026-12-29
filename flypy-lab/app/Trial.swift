@@ -7,6 +7,7 @@ import AppKit
     let edit = window.editor
     guard let engine = edit.input else { smokeFailure("Missing cursor model") }
     if CommandLine.arguments.contains("--smoke") {
+      CandidatePanel.checkLayout()
       window.setup()
       window.window.makeFirstResponder(edit)
       func press(_ key: String, _ code: UInt16 = 0, _ modifiers: NSEvent.ModifierFlags = []) {

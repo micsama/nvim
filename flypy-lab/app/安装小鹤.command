@@ -24,13 +24,15 @@ else
 fi
 codesign --verify --deep --strict "$target"
 if ./Register --enable; then
-  for attempt in {1..8}; do
+  # macOS may publish the child mode before the parent is enabled.
+  for attempt in {1..30}; do
     if ./Register; then
       echo "已启用。在输入法菜单里选择「小鹤前文」。"
       exit 0
     fi
-    sleep 0.3
+    sleep 0.5
   done
 fi
+./Register --diagnose || true
 echo "已安装。请在系统设置的「键盘 → 文字输入 → 编辑」中添加「小鹤前文」。"
 exit 1

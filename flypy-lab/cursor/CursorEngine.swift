@@ -64,6 +64,7 @@ final class CursorEngine: ConversionEngine {
     pool.insert(
       raw,
       at: sentences.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
+    frame.columns = Frame.fittingColumns(pool)
     show(0, expanded: false)
     return Effect()
   }
@@ -84,13 +85,13 @@ final class CursorEngine: ConversionEngine {
   func select(_ position: Int) -> Effect {
     frame.items.indices.contains(position)
       ? choose(
-        frame.items[position], rank: frame.page * Frame.columns + position + 1, action: "select")
+        frame.items[position], rank: frame.page * frame.columns + position + 1, action: "select")
       : Effect()
   }
   func selectVisible(_ position: Int) -> Effect {
     frame.visible.indices.contains(position)
       ? choose(
-        frame.visible[position], rank: frame.firstRow * Frame.columns + position + 1,
+        frame.visible[position], rank: frame.firstRow * frame.columns + position + 1,
         action: "click") : Effect()
   }
   private let punctuation = [",": "，", ".": "。", "?": "？", "!": "！", ";": "；", ":": "："]
@@ -108,7 +109,7 @@ final class CursorEngine: ConversionEngine {
       let text = chosen + pick.text + pending.dropFirst(pick.engineIndex)
       feedback?.pick(
         context: model.modelContext(prefix + chosen), keys: pending, entry: pick,
-        rank: frame.page * Frame.columns + frame.active + 1, pool: pool)
+        rank: frame.page * frame.columns + frame.active + 1, pool: pool)
       feedback?.finish(text, action: "punctuation")
       resetFrame()
       return Effect(text: text + (text.last?.isIdeograph == true ? symbol : key))
@@ -127,7 +128,7 @@ final class CursorEngine: ConversionEngine {
       return refresh()
     case " ", "space":
       return choose(
-        frame.items[frame.active], rank: frame.page * Frame.columns + frame.active + 1,
+        frame.items[frame.active], rank: frame.page * frame.columns + frame.active + 1,
         action: "space")
     case "tab": return handle("=")
     case "backTab": return handle("-")
@@ -141,14 +142,15 @@ final class CursorEngine: ConversionEngine {
         show(row, column: key == "up" || key == "down" ? frame.active : 0)
       }
     case "left", "right":
-      let idx = frame.page * Frame.columns + frame.active + (key == "left" ? -1 : 1)
+      let idx = frame.page * frame.columns + frame.active + (key == "left" ? -1 : 1)
       if pool.indices.contains(idx) {
         show(
-          idx / Frame.columns, column: idx % Frame.columns,
-          expanded: frame.expanded || idx >= Frame.columns)
+          idx / frame.columns, column: idx % frame.columns,
+          expanded: frame.expanded || idx >= frame.columns)
       }
     default:
       if let n = Int(key), (1...frame.items.count).contains(n) { return select(n - 1) }
+      if let n = Int(key), (1...Frame.maxColumns).contains(n) { return Effect() }
       let text = frame.marked
       clear()
       return Effect(handled: false, text: text)

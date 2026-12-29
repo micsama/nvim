@@ -5,12 +5,17 @@ import InputMethodKit
 @objc(FlyInputController)
 final class FlyInputController: IMKInputController {
   private lazy var engine: (any ConversionEngine)? = CursorEngine(log: FeedbackLog.live)
-  private lazy var systemList: IMKCandidates? = {
+  // IMK consults the candidate panel while routing events across client sessions.
+  // Keep one panel alive for the lifetime of the server.
+  private static var sharedList: IMKCandidates?
+  private var systemList: IMKCandidates? {
+    if let panel = Self.sharedList { return panel }
     let panel = IMKCandidates(
       server: server(), panelType: IMKCandidatePanelType(kIMKSingleRowSteppingCandidatePanel))
     panel?.setAttributes([IMKCandidatesSendServerKeyEventFirst: true])
+    Self.sharedList = panel
     return panel
-  }()
+  }
   private let cursor = CursorContext()
   private var recent = RecentCommits()
   private var pane: CandidatePanel?
@@ -87,7 +92,7 @@ final class FlyInputController: IMKInputController {
     display(f, client)
   }
   private func hideLists() {
-    systemList?.hide()
+    Self.sharedList?.hide()
     pane?.hide()
   }
   private func display(_ f: Frame, _ client: IMKTextInput) {
@@ -107,7 +112,7 @@ final class FlyInputController: IMKInputController {
       }
       KeyTiming.sample.anchor = KeyTiming.ms(locating)
       if anchor.height > 0 {
-        systemList?.hide()
+        Self.sharedList?.hide()
         if pane == nil { pane = CandidatePanel() }
         let theming = KeyTiming.now()
         let skin =
@@ -169,7 +174,7 @@ final class FlyInputController: IMKInputController {
   }
   override func inputControllerWillClose() {
     hideLists()
-    engine = nil
+    engine?.leaveClient()
     super.inputControllerWillClose()
   }
   private func style(_ n: Int) {

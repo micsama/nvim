@@ -88,7 +88,7 @@ import Foundation
     }
     _ = e.selectVisible(start)
     _ = e.handle("=")
-    let rank = Frame.columns + 1
+    let rank = e.frame.columns + 1
     _ = e.selectVisible(rank - 1)
     type("nihc")
     _ = e.handle(",")
