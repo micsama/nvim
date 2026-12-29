@@ -6,8 +6,8 @@ import json
 import re
 import subprocess
 from collections import Counter, defaultdict
-from dataset import ROOT, read_rows
-from prepare import convert
+from general.dataset import ROOT, read_rows
+from general.prepare import convert
 
 BASE = ROOT / "data/corpus/tatoeba"
 DATA = BASE / "cmn.tsv.bz2"
@@ -34,11 +34,11 @@ def build():
         check=True,
     ).stdout.splitlines()
     assert len(cleaned) == len(sentences)
-    readings = json.loads((ROOT.parent / "flypy-lab/build/readings.json").read_text())
+    readings = json.loads((ROOT.parent / "flypy-lab/cursor/assets/readings.json").read_text())
     mdn = read_rows(ROOT / "data/examples.jsonl")
     fixed = [
         line.split("\t")
-        for line in (ROOT / "sentence/cases.tsv").read_text().splitlines()
+        for line in (ROOT / "data/cases.tsv").read_text().splitlines()
     ]
     long_keys = [k for g, k, t in fixed]
     blockkeys = {k for g, k, t in fixed}

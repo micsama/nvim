@@ -4,11 +4,7 @@ import InputMethodKit
 
 @objc(FlyInputController)
 final class FlyInputController: IMKInputController {
-  #if CURSOR
-    private lazy var engine: (any ConversionEngine)? = CursorEngine(log: FeedbackLog.live)
-  #else
-    private lazy var engine: (any ConversionEngine)? = FlyEngine()
-  #endif
+  private lazy var engine: (any ConversionEngine)? = CursorEngine(log: FeedbackLog.live)
   private lazy var systemList: IMKCandidates? = {
     let panel = IMKCandidates(
       server: server(), panelType: IMKCandidatePanelType(kIMKSingleRowSteppingCandidatePanel))
@@ -16,9 +12,7 @@ final class FlyInputController: IMKInputController {
     return panel
   }()
   private let cursor = CursorContext()
-  #if CURSOR
-    private var recent = RecentCommits()
-  #endif
+  private var recent = RecentCommits()
   private var pane: CandidatePanel?
   private var host: String?
   private var accent: NSColor?
@@ -26,9 +20,7 @@ final class FlyInputController: IMKInputController {
   override func activateServer(_ sender: Any!) {
     super.activateServer(sender)
     let id = (sender as? IMKTextInput)?.bundleIdentifier() ?? client()?.bundleIdentifier()
-    #if CURSOR
-      recent = RecentCommits()
-    #endif
+    recent = RecentCommits()
     if id != host {
       host = id
       accent = nil
@@ -43,27 +35,21 @@ final class FlyInputController: IMKInputController {
   // Use the default IMK event mask. macOS handles Caps Lock and ends composition.
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     if IsSecureEventInputEnabled() {
-      #if CURSOR
-        recent = RecentCommits()
-      #endif
+      recent = RecentCommits()
       engine?.leaveClient()
       hideLists()
       return false
     }
-    #if CURSOR
-      if let event, event.type == .leftMouseDown {
-        commitComposition(sender)
-        recent = RecentCommits()
-        return false
-      }
-    #endif
+    if let event, event.type == .leftMouseDown {
+      commitComposition(sender)
+      recent = RecentCommits()
+      return false
+    }
     guard let event, let key = token(event), let engine, let client = sender as? IMKTextInput else {
       return false
     }
-    #if CURSOR
-      KeyTiming.sample = KeyTiming()
-      let start = KeyTiming.now()
-    #endif
+    KeyTiming.sample = KeyTiming()
+    let start = KeyTiming.now()
     let busy = engine.frame.composing
     if !busy {
       var range: NSRange?
@@ -74,48 +60,30 @@ final class FlyInputController: IMKInputController {
           range = r
           return r
         }, substring: { client.attributedSubstring(from: $0) })
-      #if CURSOR
-        engine.setCaretPrefix(recent.context(text, range: range))
-      #else
-        engine.setCaretPrefix(text)
-      #endif
+      engine.setCaretPrefix(recent.context(text, range: range))
     }
-    #if CURSOR
-      let engineTime = KeyTiming.now()
-      KeyTiming.sample.context = KeyTiming.ms(start)
-    #endif
+    let engineTime = KeyTiming.now()
+    KeyTiming.sample.context = KeyTiming.ms(start)
     let effect = engine.handle(key)
-    #if CURSOR
-      KeyTiming.sample.engine = KeyTiming.ms(engineTime)
-    #endif
-    #if CURSOR
-      if !effect.handled { recent.pass(key) }
-    #endif
+    KeyTiming.sample.engine = KeyTiming.ms(engineTime)
+    if !effect.handled { recent.pass(key) }
     if busy || effect.handled { apply(effect, to: client) }
-    #if CURSOR
-      if effect.handled { KeyTiming.record(start: start) }
-    #endif
+    if effect.handled { KeyTiming.record(start: start) }
     return effect.handled
   }
   private func apply(_ effect: Effect, to client: IMKTextInput) {
     guard let f = engine?.frame else { return }
-    #if CURSOR
-      let markTime = KeyTiming.now()
-    #endif
+    let markTime = KeyTiming.now()
     if !effect.text.isEmpty {
       client.insertText(effect.text, replacementRange: noRange)
-      #if CURSOR
-        recent.note(effect.text)
-      #endif
+      recent.note(effect.text)
     }
     if f.composing || effect.text.isEmpty {
       client.setMarkedText(
         f.marked, selectionRange: NSRange(location: f.marked.utf16.count, length: 0),
         replacementRange: noRange)
     }
-    #if CURSOR
-      KeyTiming.sample.marked = KeyTiming.ms(markTime)
-    #endif
+    KeyTiming.sample.marked = KeyTiming.ms(markTime)
     display(f, client)
   }
   private func hideLists() {
@@ -128,9 +96,7 @@ final class FlyInputController: IMKInputController {
       return
     }
     if currentStyle >= 0 || f.expanded {
-      #if CURSOR
-        let locating = KeyTiming.now()
-      #endif
+      let locating = KeyTiming.now()
       var anchor = NSRect.zero
       let attributes = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &anchor)
       // Some hosts do not supply caret geometry. Use the native panel's location if available.
@@ -139,15 +105,11 @@ final class FlyInputController: IMKInputController {
       {
         anchor = NSRect(x: bounds.minX, y: bounds.maxY + 4, width: 1, height: 1)
       }
-      #if CURSOR
-        KeyTiming.sample.anchor = KeyTiming.ms(locating)
-      #endif
+      KeyTiming.sample.anchor = KeyTiming.ms(locating)
       if anchor.height > 0 {
         systemList?.hide()
         if pane == nil { pane = CandidatePanel() }
-        #if CURSOR
-          let theming = KeyTiming.now()
-        #endif
+        let theming = KeyTiming.now()
         let skin =
           currentStyle > 0
           ? Skin.examples[currentStyle - 1]
@@ -156,9 +118,7 @@ final class FlyInputController: IMKInputController {
             background: attributes?[NSAttributedString.Key.backgroundColor.rawValue] as? NSColor,
             foreground: attributes?[NSAttributedString.Key.foregroundColor.rawValue] as? NSColor,
             accent: accent)
-        #if CURSOR
-          KeyTiming.sample.theme = KeyTiming.ms(theming)
-        #endif
+        KeyTiming.sample.theme = KeyTiming.ms(theming)
         pane?.show(
           f, at: anchor, skin: skin,
           turn: { [weak self] back in
@@ -202,9 +162,7 @@ final class FlyInputController: IMKInputController {
   }
   override func deactivateServer(_ sender: Any!) {
     commitComposition(sender)
-    #if CURSOR
-      recent = RecentCommits()
-    #endif
+    recent = RecentCommits()
     engine?.leaveClient()
     hideLists()
     super.deactivateServer(sender)
@@ -224,31 +182,14 @@ final class FlyInputController: IMKInputController {
   @objc func blueStyle(_ sender: Any) { style(1) }
   @objc func greenStyle(_ sender: Any) { style(2) }
   @objc func darkStyle(_ sender: Any) { style(3) }
-  #if CURSOR
-    @objc func toggleFeedback(_ sender: Any) { FeedbackLog.live?.enabled.toggle() }
-    @objc func showFeedback(_ sender: Any) {
-      guard let log = FeedbackLog.live else { return }
-      do {
-        try log.prepare()
-        NSWorkspace.shared.open(log.folder)
-      } catch { NSAlert(error: error).runModal() }
-    }
-  #else
-    @objc func toggleLearning(_ sender: Any) {
-      RimeRuntime.preferences.enabled.toggle()
-      UserDefaults.standard.set(!RimeRuntime.preferences.enabled, forKey: "pauseLearning")
-    }
-    @objc func eraseLearning(_ sender: Any) {
-      let alert = NSAlert()
-      alert.messageText = "清除本机选词记忆？"
-      alert.informativeText = "只删除小鹤实验室记录的选词偏好。基础词典和领域词表不受影响。"
-      alert.addButton(withTitle: "取消")
-      alert.addButton(withTitle: "清除")
-      if alert.runModal() == .alertSecondButtonReturn {
-        do { try RimeRuntime.preferences.forget() } catch { NSAlert(error: error).runModal() }
-      }
-    }
-  #endif
+  @objc func toggleFeedback(_ sender: Any) { FeedbackLog.live?.enabled.toggle() }
+  @objc func showFeedback(_ sender: Any) {
+    guard let log = FeedbackLog.live else { return }
+    do {
+      try log.prepare()
+      NSWorkspace.shared.open(log.folder)
+    } catch { NSAlert(error: error).runModal() }
+  }
   override func menu() -> NSMenu! {
     let menu = NSMenu()
     menu.addItem(
@@ -264,27 +205,18 @@ final class FlyInputController: IMKInputController {
       item.state = HostTheme.style(for: host) == i - 1 ? .on : .off
     }
     menu.addItem(.separator())
-    #if CURSOR
-      let version =
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-      menu.addItem(withTitle: "小鹤前文 " + version, action: nil, keyEquivalent: "")
-      let toggle = menu.addItem(
-        withTitle: "记录本机选词和前文", action: #selector(toggleFeedback(_:)), keyEquivalent: "")
-      toggle.target = self
-      toggle.state = FeedbackLog.live?.enabled == true ? .on : .off
-      if FeedbackLog.live?.errorMessage != nil {
-        menu.addItem(withTitle: "日志写入失败，已暂停", action: nil, keyEquivalent: "")
-      }
-      menu.addItem(withTitle: "打开反馈日志…", action: #selector(showFeedback(_:)), keyEquivalent: "")
-        .target = self
-    #else
-      let toggle = menu.addItem(
-        withTitle: "本机选词记忆", action: #selector(toggleLearning(_:)), keyEquivalent: "")
-      toggle.target = self
-      toggle.state = RimeRuntime.preferences.enabled ? .on : .off
-      menu.addItem(withTitle: "清除选词记忆…", action: #selector(eraseLearning(_:)), keyEquivalent: "")
-        .target = self
-    #endif
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    menu.addItem(withTitle: "小鹤前文 " + version, action: nil, keyEquivalent: "")
+    let toggle = menu.addItem(
+      withTitle: "记录本机选词和前文", action: #selector(toggleFeedback(_:)), keyEquivalent: "")
+    toggle.target = self
+    toggle.state = FeedbackLog.live?.enabled == true ? .on : .off
+    if FeedbackLog.live?.errorMessage != nil {
+      menu.addItem(withTitle: "日志写入失败，已暂停", action: nil, keyEquivalent: "")
+    }
+    menu.addItem(withTitle: "打开反馈日志…", action: #selector(showFeedback(_:)), keyEquivalent: "")
+      .target = self
     return menu
   }
 }

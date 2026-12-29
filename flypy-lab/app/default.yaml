@@ -1,7 +1,0 @@
-config_version: "0.1.6"
-schema_list:
-  - schema: flylab
-menu:
-  page_size: 9
-switcher:
-  hotkeys: []

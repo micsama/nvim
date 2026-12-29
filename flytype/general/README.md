@@ -33,12 +33,6 @@
 bash ../flypy-lab/build-cursor.sh --check
 ```
 
-## 0.1.6 对照模型
-
-0.1.6 使用公开文本训练的 social-v1，独立于语料箱。每个完整音节一个向量，4 层双向空洞卷积并行计算同音字分数，通道宽度 128，间隔 1、1、2、4。共有 909,433 个参数，训练见过 4,957 个汉字。FP16 权重在 checkpoints/social-v1/encoder.safetensors，应用使用 3.64 MB 的 FP32 权重和 Accelerate。输入端仍由 Rime 提供初始解码。
-
-只对 4 至 24 字的对齐中文全码句生效。模型接收本次键码，未接入上轮对话。4 字仅补候选，5 字起可改首选。已有完整专名、手动选字、超出训练字表的路径仍交给原引擎。开发集上按修对数减两倍误改数选出 2.5 的原字分数加成。详见[实际候选回放](../results/native-016.json)和[独立对照](../results/social-eval.json)。
-
 ## 语料
 
 - [LCCC-base](https://huggingface.co/datasets/thu-coai/lccc) 来自 Huang 等人的[微博对话项目](https://github.com/thu-coai/CDial-GPT)。本次用训练首分片开头的 132,000 组对话，提取 242,437 条纯中文训练片段。中英数字混输另存 16,119 条，尚未用于这个全码模型。保留对话编号和轮次。验证和测试取官方分别留出的回复各 1,500 条，按键码去重。是历史清洗数据，不代表实时网络用语。原始样本保存在 data/corpus/lccc，训练分片使用版本 81d998c10513b24cd560be3448d693e80d753fdc 的 base/lccc-train-00000-of-00002.parquet 前 16 MiB 和尾部 2 MiB 的元数据，只读取完整行组。见[分组与摘要](../results/social-data.json)。
@@ -47,7 +41,7 @@ bash ../flypy-lab/build-cursor.sh --check
 
 ## 本地开发
 
-在 flytype 目录运行。已有本地快照，重新整理微博分片需要 pyarrow 23.0.1。语料箱使用同目录的虚拟环境。公开模型和个人模型分开保存在 checkpoints 和 private，个人训练只使用纯中文片段，不会自动替换应用内的模型。
+在 flytype 目录运行。先运行 `bash ../flypy-lab/build-cursor.sh` 生成应用图标。语料箱整理和训练需要本地快照（data/corpus/tatoeba/aligned.tsv 和 data/corpus/lccc/social.tsv），缺失时会停止整理以保护留出集，重新整理微博分片需要 pyarrow 23.0.1。语料箱使用同目录的虚拟环境。公开模型和个人模型分开保存在 checkpoints 和 private，个人训练只使用纯中文片段，不会自动替换应用内的模型。
 
 ```sh
 bash general/build-inbox.sh
@@ -58,17 +52,7 @@ bash general/build-inbox.sh
 # 从已有快照复现公开模型
 .venv/bin/python -m general.train --social
 .venv/bin/python -m general.eval
-.venv/bin/python -m general.export
-.venv/bin/python -m general.verify_native
+.venv/bin/python -m general.train --cursor
+.venv/bin/python -m general.eval_cursor
+.venv/bin/python -m general.export --cursor
 ```
-
-## 去掉 Rime 底稿的离线对照
-
-[直接解码结果](../results/direct-016.json)来自同一批 3,128 条完整键码。运行 `.venv/bin/python -m general.verify_native` 可复测。direct 仅接收各位置的合法同音字及模型分数，按总分提取完整句子。模型看到整串键码，但生成第几个字不依赖前面具体选了哪个字。旧版 standalone 的 top9 曾合并基础候选，现已改为只统计模型生成的句子。
-
-| 整句完全正确 | 首选 | 前 3 | 前 9 |
-|---|---:|---:|---:|
-| 0.1.6 | 1,523 | 1,750 | 1,750 |
-| social-v1 直接解码 | 1,513 | 1,935 | 2,253 |
-
-现版候选还包含单字和词组，直接解码的 9 个位置都给整句。对照使用空前文和正确键码，不能反映半音节、错键和真实选词操作。0.1.6 保留原引擎。

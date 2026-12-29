@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 from general.inbox import collect, reserved
-from prepare import convert
+from general.prepare import convert
 
 
 def check():
@@ -38,7 +38,17 @@ def check():
         extra.unlink()
         assert collect(root, blocked=set())["files"] == 2
         assert not (root / "examples.jsonl").stat().st_mode & 0o077
-        assert collect(root, "我先看一下代码", blocked=reserved())["heldout"] >= 1
+        data = root / "data"
+        for name in ("corpus/tatoeba/aligned.tsv", "corpus/lccc/social.tsv"):
+            path = data / name
+            path.parent.mkdir(parents=True)
+            path.write_text("train\tnihao\ndev\tvswf\n")
+        (data / "cases.tsv").write_bytes(
+            (Path(__file__).resolve().parents[1] / "data/cases.tsv").read_bytes()
+        )
+        heldout = reserved(data)
+        assert "vswf" in heldout and "nihao" not in heldout
+        assert collect(root, "我先看一下代码", blocked=heldout)["heldout"] >= 1
     print(
         "PASS  local paste, file import, deduplication, verbatim storage, code split, removal, mixed input, holdout"
     )

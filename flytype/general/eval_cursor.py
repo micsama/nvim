@@ -11,7 +11,7 @@ def records():
     for file in [
         BASE.parent / "lccc/test-016.tsv",
         BASE / "test-016.tsv",
-        ROOT / "results/016.tsv",
+        ROOT / "data/eval-016.tsv",
     ]:
         for k, t, items in rows(file):
             yield k, t, items[0]

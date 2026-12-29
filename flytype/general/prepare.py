@@ -7,7 +7,7 @@ import json
 import hashlib
 
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parents[1]
 special = {"嗯": "en", "鞥": "eng", "昂": "ang"}
 initial = {"zh": "v", "ch": "i", "sh": "u"}
 final = dict(

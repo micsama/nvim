@@ -9,7 +9,7 @@ import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 from mlx.utils import tree_flatten, tree_map
-from dataset import ROOT
+from general.dataset import ROOT
 from general.prepare_data import BASE
 
 OUT = ROOT / "checkpoints" / "context-v1"

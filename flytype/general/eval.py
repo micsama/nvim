@@ -153,8 +153,8 @@ def run():
         for g, source in [
             ("weibo", rows(social / "test-015.tsv")),
             ("tatoeba", rows(BASE / "test-015.tsv")),
-            ("daily", rows(ROOT / "results/014.tsv", "daily")),
-            ("mdn", rows(ROOT / "results/014.tsv", "mdn")),
+            ("daily", rows(ROOT / "data/eval-014.tsv", "daily")),
+            ("mdn", rows(ROOT / "data/eval-014.tsv", "mdn")),
         ]:
             values = compute(p, source)
             result["groups"][g] = dict(

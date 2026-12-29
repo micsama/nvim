@@ -1,9 +1,0 @@
-results/cursor-row.png (746.0, 46.0) 9
-results/cursor-expanded.png (863.0, 202.0) 45
-AppKit, fixed width false keys 560 p50/p95/p99 ms ["context": [0.0, 0.002, 0.02], "anchor": [0.01, 0.013, 0.017], "engine": [0.079, 0.12, 0.16], "marked": [0.164, 0.361, 0.424], "resize": [0.071, 12.683, 13.031], "order": [0.0, 0.201, 0.324], "total": [0.495, 13.117, 13.506], "theme": [0.005, 0.023, 0.029], "screen": [0.0, 0.001, 0.001], "layout": [0.132, 0.185, 0.214]]
-slow by position [2: 2, 13: 4, 0: 9, 1: 7, 8: 12, 9: 2, 4: 11, 10: 4, 6: 8, 11: 5, 12: 6]
-slow breakdown ["context": [0.0, 0.002, 0.015], "anchor": [0.01, 0.011, 0.012], "engine": [0.073, 0.11, 0.212], "marked": [0.154, 0.201, 0.216], "resize": [12.575, 14.78, 15.442], "order": [0.0, 0.33, 13.05], "total": [13.049, 15.204, 15.86], "theme": [0.005, 0.007, 0.014], "screen": [0.0, 0.0, 0.0], "layout": [0.129, 0.145, 0.156]]
-AppKit, fixed width true keys 560 p50/p95/p99 ms ["context": [0.0, 0.002, 0.02], "anchor": [0.009, 0.013, 0.018], "engine": [0.071, 0.105, 0.122], "marked": [0.147, 0.261, 0.375], "resize": [0.0, 0.101, 12.641], "order": [0.0, 0.204, 0.298], "total": [0.363, 0.896, 13.119], "theme": [0.004, 0.015, 0.022], "screen": [0.0, 0.0, 0.001], "layout": [0.128, 0.153, 0.182]]
-slow by position [13: 2, 0: 5, 12: 9]
-slow breakdown ["context": [0.0, 0.014, 0.014], "anchor": [0.01, 0.012, 0.012], "engine": [0.103, 0.124, 0.124], "marked": [0.166, 0.187, 0.187], "resize": [12.5, 15.408, 15.408], "order": [0.0, 0.329, 0.329], "total": [13.039, 16.122, 16.122], "theme": [0.004, 0.006, 0.006], "screen": [0.0, 0.0, 0.0], "layout": [0.123, 0.128, 0.128]]
-PASS  AppKit caret, half syllable, commit, punctuation, partial choice, expand, cancel, literal

@@ -195,9 +195,7 @@ final class CandidatePanel {
     _ f: Frame, at anchor: NSRect, skin: Skin, turn: @escaping (Bool) -> Void,
     select: @escaping (Int) -> Void
   ) {
-    #if CURSOR
-      let finding = KeyTiming.now()
-    #endif
+    let finding = KeyTiming.now()
     if screens.isEmpty {
       screens = NSScreen.screens.map { ($0.frame, $0.visibleFrame.insetBy(dx: 6, dy: 6)) }
     }
@@ -206,30 +204,22 @@ final class CandidatePanel {
     strip.skin = skin
     strip.select = select
     strip.turn = turn
-    #if CURSOR
-      KeyTiming.sample.screen = KeyTiming.ms(finding)
-      let layoutStart = KeyTiming.now()
-    #endif
+    KeyTiming.sample.screen = KeyTiming.ms(finding)
+    let layoutStart = KeyTiming.now()
     let size = strip.layout(f, min(safe.width, 1120))
     var pos = CGPoint(x: anchor.minX, y: anchor.minY - size.height - 4)
     if pos.y < safe.minY { pos.y = anchor.maxY + 4 }
     pos.x = min(max(pos.x, safe.minX), safe.maxX - size.width)
     pos.y = min(max(pos.y, safe.minY), safe.maxY - size.height)
     var target = NSRect(origin: CGPoint(x: pos.x.rounded(), y: pos.y.rounded()), size: size)
-    #if CURSOR
-      KeyTiming.sample.layout = KeyTiming.ms(layoutStart)
-      let resizeStart = KeyTiming.now()
-      if KeyTiming.fixedForTest { target.size.width = min(safe.width, 1000) }
-    #endif
+    KeyTiming.sample.layout = KeyTiming.ms(layoutStart)
+    let resizeStart = KeyTiming.now()
+    if KeyTiming.fixedForTest { target.size.width = min(safe.width, 1000) }
     if target != panel.frame { panel.setFrame(target, display: false) }
-    #if CURSOR
-      KeyTiming.sample.resize = KeyTiming.ms(resizeStart)
-      let showStart = KeyTiming.now()
-    #endif
+    KeyTiming.sample.resize = KeyTiming.ms(resizeStart)
+    let showStart = KeyTiming.now()
     if !panel.isVisible { panel.orderFrontRegardless() }
-    #if CURSOR
-      KeyTiming.sample.order = KeyTiming.ms(showStart)
-    #endif
+    KeyTiming.sample.order = KeyTiming.ms(showStart)
   }
 }
 

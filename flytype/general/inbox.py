@@ -10,18 +10,18 @@ import unicodedata
 from collections import Counter
 from datetime import datetime
 from uuid import uuid4
-from prepare import convert, root
+from general.prepare import convert, root
 
 PRIVATE = root / "private"
-READ = json.loads((root.parent / "flypy-lab/build/readings.json").read_text())
+READ = json.loads((root.parent / "flypy-lab/cursor/assets/readings.json").read_text())
 
 
-def reserved():
+def reserved(data=root / "data"):
     keys = set()
     for p in [
-        root / "sentence/cases.tsv",
-        root / "data/corpus/tatoeba/aligned.tsv",
-        root / "data/corpus/lccc/social.tsv",
+        data / "cases.tsv",
+        data / "corpus/tatoeba/aligned.tsv",
+        data / "corpus/lccc/social.tsv",
     ]:
         for line in p.read_text().splitlines():
             part, k, *_ = line.split("\t")

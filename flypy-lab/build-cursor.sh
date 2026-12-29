@@ -4,8 +4,8 @@ cd "$(dirname "$0")"
 mkdir -p build
 python3 ../flytype/general/export.py --cursor
 cp cursor/assets/{readings.json,pypinyin-LICENSE} build/
-xcrun clang -fobjc-arc -O2 -Wall cursor/Register.m -framework Carbon -framework Cocoa -o build/Register
-cp cursor/安装小鹤.command build/
+xcrun clang -fobjc-arc -O2 -Wall app/Register.m -framework Carbon -framework Cocoa -o build/Register
+cp app/安装小鹤.command build/
 stage=$(mktemp -d "$PWD/build/.cursor.XXXXXX")
 out="$stage/小鹤前文试打.app/Contents"
 mkdir -p "$out"/{MacOS,Resources/Licenses}
@@ -22,7 +22,7 @@ PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Cursor.o
 common=(cursor/{Model,CursorEngine,Feedback,Timing}.swift app/{Composition,Event}.swift build/Cursor.o)
-xcrun swiftc "${flags[@]}" "${common[@]}" -D CURSOR app/{Theme,Preview,Panel}.swift shell/{Engine,Strip}.swift cursor/Trial.swift -o "$out/MacOS/FlyCursor"
+xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
 server="$stage/FlyCursor.app/Contents"
@@ -56,7 +56,7 @@ for language in ("zh-Hans", "en"):
 PY
 xcrun swiftc -O -parse-as-library -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" app/Icon.swift -o build/CursorIcon
 build/CursorIcon "$server/Resources/FlypyLab.tiff"
-xcrun swiftc "${flags[@]}" "${common[@]}" -D CURSOR app/{Controller,Theme,Panel}.swift shell/{Engine,Strip}.swift cursor/Server.swift -o "$server/MacOS/FlyCursor"
+xcrun swiftc "${flags[@]}" "${common[@]}" app/{Controller,Theme,Panel}.swift app/Drawing.swift app/Server.swift -o "$server/MacOS/FlyCursor"
 codesign --force --sign - "$stage/FlyCursor.app"
 codesign --verify --strict --deep "$stage/FlyCursor.app"
 if [[ -d build/FlyCursor.app ]]; then mv build/FlyCursor.app "$stage/previous-ime"; fi

@@ -6,11 +6,7 @@ enum HostTheme {
     let appKey = host.flatMap { $0.isEmpty ? nil : "theme." + $0 }
     let key = appKey.flatMap { defaults.object(forKey: $0) == nil ? nil : $0 } ?? "skin"
     guard defaults.object(forKey: key) != nil else {
-      #if CURSOR
-        return 0
-      #else
-        return -1
-      #endif
+      return 0
     }
     let value = defaults.integer(forKey: key)
     return (-1...Skin.examples.count).contains(value) ? value : 0

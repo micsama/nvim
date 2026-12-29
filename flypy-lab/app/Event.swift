@@ -7,9 +7,7 @@ func token(_ event: NSEvent) -> String? {
   else { return nil }
   switch event.keyCode {
   case 36, 76: return "return"
-  #if CURSOR
-    case 48: return event.modifierFlags.contains(.shift) ? "backTab" : "tab"
-  #endif
+  case 48: return event.modifierFlags.contains(.shift) ? "backTab" : "tab"
   case 51: return "backspace"
   case 53: return "escape"
   case 123: return "left"

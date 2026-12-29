@@ -5,12 +5,12 @@ import json
 import hashlib
 import multiprocessing
 from collections import Counter
-from dataset import ROOT
-from prepare import convert
+from general.dataset import ROOT
+from general.prepare import convert
 from general.prepare_data import BASE, digest
 
 DIR = BASE.parent / "lccc"
-READ = json.loads((ROOT.parent / "flypy-lab/build/readings.json").read_text())
+READ = json.loads((ROOT.parent / "flypy-lab/cursor/assets/readings.json").read_text())
 
 
 def dialogs(name):
@@ -64,7 +64,7 @@ def clean(values):
 
 def prepare():
     fixed = [
-        r.split("\t")[1] for r in (ROOT / "sentence/cases.tsv").read_text().splitlines()
+        r.split("\t")[1] for r in (ROOT / "data/cases.tsv").read_text().splitlines()
     ]
     taken = set(fixed)
     old = {
