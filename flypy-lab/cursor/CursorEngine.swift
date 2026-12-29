@@ -129,6 +129,8 @@ final class CursorEngine: ConversionEngine {
       return choose(
         frame.items[frame.active], rank: frame.page * Frame.columns + frame.active + 1,
         action: "space")
+    case "tab": return handle("=")
+    case "backTab": return handle("-")
     case "=", "-", "up", "down", "pageUp", "pageDown":
       let back = ["-", "up", "pageUp"].contains(key)
       let step = frame.expanded && key.hasPrefix("page") ? Frame.rows : 1

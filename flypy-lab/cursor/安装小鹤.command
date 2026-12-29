@@ -6,7 +6,9 @@ codesign --verify --deep --strict FlyCursor.app
 mkdir -p "$HOME/Library/Input Methods"
 if [[ -e "$target" ]]; then
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist")" == local.inputmethod.FlyCursor ]] || exit 2
-  if cmp -s "$target/Contents/MacOS/FlyCursor" FlyCursor.app/Contents/MacOS/FlyCursor && cmp -s "$target/Contents/Resources/syllables.bin" FlyCursor.app/Contents/Resources/syllables.bin; then
+  if cmp -s "$target/Contents/Info.plist" FlyCursor.app/Contents/Info.plist &&
+     cmp -s "$target/Contents/MacOS/FlyCursor" FlyCursor.app/Contents/MacOS/FlyCursor &&
+     cmp -s "$target/Contents/Resources/syllables.bin" FlyCursor.app/Contents/Resources/syllables.bin; then
     echo "当前版本已经安装。"
   else
     mkdir -p "$HOME/Library/Application Support/FlypyLab"
@@ -15,7 +17,7 @@ if [[ -e "$target" ]]; then
     codesign --verify --strict --deep "$previous/new.app"
     mv "$target" "$previous/old.bundle"
     if ! mv "$previous/new.app" "$target"; then mv "$previous/old.bundle" "$target"; exit 1; fi
-    echo "已更新。仍在使用的进程将在下次启动时加载新版，旧版保留在 $previous。"
+    echo "已更新。仍在使用的进程将在下次启动时加载新版，旧版保留在 ${previous}。"
   fi
 else
   ditto FlyCursor.app "$target"

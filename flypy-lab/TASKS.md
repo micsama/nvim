@@ -15,6 +15,8 @@
 
 ## 已有基线
 
+- 0.2.3 系统版声明 `TICapsLockLanguageSwitchCapable`。本机重新注册后，小鹤和苹果双拼的系统切换标志均为 1。[试打回归](results/cursor-smoke.txt)覆盖原文只上屏一次、Tab 翻行、Shift + Tab 回退和空闲放行。实机复测时在小鹤打 `nViM`，轻按 Caps Lock，检查菜单栏变为 ABC、原文只出现一次、继续输入为小写。再轻按切回，长按验证大写锁定。
+
 - Swift 与 InputMethodKit 共用同一个纯模型引擎。420 个双拼码、50,658 个码字组合可翻页。原生首选和 Python 对照见 [回放结果](results/cursor-native.txt)。
 - 0.2.2 放宽 2 至 4 音节的整词候选，最多 12 项。前五个完整词后保留单字入口。模型权重没有变化。
 - [按键分段对照](results/cursor-paced.txt) 使用试打窗口和合成按键。慢键主要出现在修改窗口边界时。固定宽度也可能移动窗体，不能据此断言固定宽度已解决延迟。

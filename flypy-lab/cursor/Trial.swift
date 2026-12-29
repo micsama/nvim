@@ -9,10 +9,10 @@ import AppKit
     if CommandLine.arguments.contains("--smoke") {
       window.setup()
       window.window.makeFirstResponder(edit)
-      func press(_ key: String, _ code: UInt16 = 0) {
+      func press(_ key: String, _ code: UInt16 = 0, _ modifiers: NSEvent.ModifierFlags = []) {
         guard
           let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
             windowNumber: window.window.windowNumber, context: nil, characters: key,
             charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)
         else { smokeFailure("test event") }
@@ -49,6 +49,30 @@ import AppKit
       for c in "nViM" { press(String(c)) }
       press("", 36)
       smokeCheck(edit.string == "你好世界，nViM")
+      smokeCheck(!engine.handle("tab").handled && !engine.handle("backTab").handled)
+      for c in "nViM" { press(String(c)) }
+      guard
+        let caps = NSEvent.keyEvent(
+          with: .flagsChanged, location: .zero, modifierFlags: [.capsLock], timestamp: 0,
+          windowNumber: window.window.windowNumber, context: nil, characters: "",
+          charactersIgnoringModifiers: "", isARepeat: false, keyCode: 57)
+      else { smokeFailure("Caps Lock event") }
+      edit.flagsChanged(with: caps)
+      edit.flagsChanged(with: caps)
+      smokeCheck(
+        edit.string == "你好世界，nViMnViM" && !edit.hasMarkedText(),
+        "Caps Lock must commit exactly once")
+      for c in "ui" { press(String(c)) }
+      press("\t", 48)
+      smokeCheck(engine.frame.expanded && engine.frame.page == 1)
+      press("\t", 48)
+      smokeCheck(engine.frame.page == 2)
+      press("\t", 48, [.shift])
+      smokeCheck(engine.frame.page == 1)
+      press("\t", 48, [.shift])
+      smokeCheck(!engine.frame.expanded && engine.frame.page == 0)
+      press("", 53)
+      print("PASS  Caps Lock literal commit, Tab expansion, next row, Shift-Tab, idle pass-through")
       edit.string = "我们明天"
       edit.setSelectedRange(NSRange(location: 4, length: 0))
       for c in "zdquba" { press(String(c)) }

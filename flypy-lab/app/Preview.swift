@@ -11,7 +11,16 @@ final class TrialText: NSTextView {
   private let cursor = CursorContext()
   var skin = 0
   private let replacement = NSRange(location: NSNotFound, length: 0)
+  #if CURSOR
+    override func flagsChanged(with event: NSEvent) {
+      if leavingForLatin(event) { finish() }
+      super.flagsChanged(with: event)
+    }
+  #endif
   override func keyDown(with event: NSEvent) {
+    #if CURSOR
+      if leavingForLatin(event) { finish() }
+    #endif
     guard let key = token(event), let input else {
       super.keyDown(with: event)
       return
@@ -199,7 +208,7 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     window.contentView?.addSubview(sc)
     #if CURSOR
       caption(
-        "空格  确认       1–9  选字       =  展开       −  上移       回车  原文       Esc  收起或取消", y: 53,
+        "空格  确认       1–9  选字       Tab  展开       ⇧Tab  上移       回车  原文       Esc  收起或取消", y: 53,
         size: 12.5)
       let state = NSTextField(labelWithString: "记录选词和前文")
       state.font = .systemFont(ofSize: 13, weight: .medium)

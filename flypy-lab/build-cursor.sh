@@ -15,8 +15,8 @@ python3 - "$out" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.CursorTrial',
-    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='2',
-    CFBundleShortVersionString='0.2.2',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
+    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='3',
+    CFBundleShortVersionString='0.2.3',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
@@ -34,7 +34,8 @@ from pathlib import Path
 pl = plistlib.loads(Path('app/Info.plist').read_bytes())
 identifier = "local.inputmethod.FlyCursor"
 pl.update(CFBundleExecutable="FlyCursor", CFBundleIdentifier=identifier, TISInputSourceID=identifier,
-          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="2",CFBundleShortVersionString="0.2.2",
+          TICapsLockLanguageSwitchCapable=True,
+          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="3",CFBundleShortVersionString="0.2.3",
           CFBundleName="小鹤前文",CFBundleDisplayName="小鹤前文")
 (Path(sys.argv[1])/"Info.plist").write_bytes(plistlib.dumps(pl))
 PY
@@ -49,6 +50,7 @@ dest=build/小鹤前文试打.app
 if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous"; fi
 mv "$stage/小鹤前文试打.app" "$dest"
 if [[ "${1:-}" == "--check" ]]; then
+  [[ "$(plutil -extract TICapsLockLanguageSwitchCapable raw build/FlyCursor.app/Contents/Info.plist)" == true ]]
   xcrun swiftc "${flags[@]}" "${common[@]}" cursor/Check.swift -o build/CursorCheck
   if [[ -x ../flytype/.venv/bin/python && -f ../flytype/data/corpus/lccc/test-016.tsv ]]; then
     (cd ../flytype && .venv/bin/python -m general.eval_cursor --replay) | build/CursorCheck "$dest/Contents/Resources" | tee results/cursor-native.txt

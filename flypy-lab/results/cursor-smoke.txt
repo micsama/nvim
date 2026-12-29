@@ -1,4 +1,13 @@
-results/cursor-row.png (746.0, 46.0) 9
+PASS  Caps Lock literal commit, Tab expansion, next row, Shift-Tab, idle pass-through
+results/cursor-row.png (824.0, 46.0) 9
 results/cursor-expanded.png (863.0, 202.0) 45
-AppKit synthetic keyDown to return, continuous, keys 560 p50 p95 p99 ms [0.5375829999999999, 13.10525, 13.954334]
+AppKit, 50ms gap false fixed width false keys 560 p50/p95/p99 ms ["context": [0.0, 0.002, 0.016], "theme": [0.005, 0.026, 0.03], "total": [0.443, 14.428, 15.208], "marked": [0.162, 0.392, 0.463], "engine": [0.088, 0.118, 0.139], "anchor": [0.01, 0.013, 0.015], "layout": [0.134, 0.203, 0.238], "screen": [0.0, 0.001, 0.001], "resize": [0.0, 13.773, 14.559], "order": [0.0, 0.209, 14.076]]
+slow by position [12: 18, 6: 19, 0: 13, 2: 8]
+slow breakdown ["context": [0.0, 0.016, 0.022], "theme": [0.005, 0.018, 0.021], "total": [14.413, 15.466, 16.234], "marked": [0.162, 0.287, 0.371], "engine": [0.097, 0.128, 0.169], "anchor": [0.01, 0.013, 0.013], "layout": [0.133, 0.175, 0.259], "screen": [0.0, 0.001, 0.001], "resize": [13.684, 14.789, 14.928], "order": [0.0, 14.83, 15.611]]
+AppKit, 50ms gap false fixed width true keys 560 p50/p95/p99 ms ["context": [0.0, 0.002, 0.017], "theme": [0.005, 0.021, 0.027], "total": [0.39, 13.115, 14.847], "marked": [0.156, 0.373, 0.452], "engine": [0.081, 0.114, 0.132], "anchor": [0.01, 0.013, 0.017], "layout": [0.132, 0.184, 0.222], "screen": [0.0, 0.001, 0.001], "resize": [0.0, 12.612, 14.104], "order": [0.0, 0.216, 3.019]]
+slow by position [12: 20, 6: 16, 0: 10]
+slow breakdown ["context": [0.0, 0.015, 0.016], "theme": [0.005, 0.011, 0.021], "total": [13.194, 14.986, 15.513], "marked": [0.159, 0.238, 0.277], "engine": [0.097, 0.114, 0.121], "anchor": [0.01, 0.012, 0.018], "layout": [0.134, 0.164, 0.193], "screen": [0.0, 0.0, 0.0], "resize": [12.719, 14.27, 15.123], "order": [0.0, 13.939, 14.441]]
+AppKit, 50ms gap true fixed width false keys 168 p50/p95/p99 ms ["screen": [0.001, 0.002, 0.002], "layout": [0.219, 0.521, 0.718], "order": [0.0, 0.312, 0.34], "engine": [0.133, 0.305, 0.376], "marked": [0.465, 0.859, 1.054], "resize": [0.0, 11.172, 13.468], "theme": [0.027, 0.047, 0.063], "context": [0.001, 0.005, 0.034], "total": [0.924, 12.664, 14.419], "anchor": [0.013, 0.027, 0.034]]
+slow by position [6: 5, 2: 7, 0: 4, 12: 3]
+slow breakdown ["screen": [0.001, 0.016, 0.016], "layout": [0.199, 0.494, 0.494], "order": [0.0, 0.351, 0.351], "engine": [0.153, 0.35, 0.35], "marked": [0.456, 0.881, 0.881], "resize": [11.168, 13.866, 13.866], "theme": [0.025, 0.047, 0.047], "context": [0.001, 0.05, 0.05], "total": [12.439, 14.614, 14.614], "anchor": [0.014, 0.026, 0.026]]
 PASS  AppKit caret, half syllable, commit, punctuation, partial choice, expand, cancel, literal

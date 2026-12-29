@@ -40,6 +40,11 @@ final class FlyInputController: IMKInputController {
     currentStyle = HostTheme.style(for: host)
   }
   private var noRange: NSRange { NSRange(location: NSNotFound, length: 0) }
+  #if CURSOR
+    override func recognizedEvents(_ sender: Any!) -> Int {
+      Int(NSEvent.EventTypeMask.keyDown.union([.flagsChanged, .leftMouseDown]).rawValue)
+    }
+  #endif
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     if IsSecureEventInputEnabled() {
       #if CURSOR
@@ -49,6 +54,13 @@ final class FlyInputController: IMKInputController {
       hideLists()
       return false
     }
+    #if CURSOR
+      if let event, leavingForLatin(event) || event.type == .leftMouseDown {
+        commitComposition(sender)
+        recent = RecentCommits()
+        return false
+      }
+    #endif
     guard let event, let key = token(event), let engine, let client = sender as? IMKTextInput else {
       return false
     }
@@ -183,7 +195,12 @@ final class FlyInputController: IMKInputController {
     }
   }
   override func commitComposition(_ sender: Any!) {
-    guard let engine, engine.frame.composing, let c = sender as? IMKTextInput else { return }
+    guard let engine, engine.frame.composing else { return }
+    guard !IsSecureEventInputEnabled(), let c = (sender as? IMKTextInput) ?? client() else {
+      engine.leaveClient()
+      hideLists()
+      return
+    }
     let e = engine.handle("return")
     apply(e, to: c)
   }

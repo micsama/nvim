@@ -25,6 +25,8 @@ int main(int argc,char **argv) {
         BOOL enabled=CFBooleanGetValue(TISGetInputSourceProperty(source,kTISPropertyInputSourceIsEnabled));
         BOOL selected=CFBooleanGetValue(TISGetInputSourceProperty(source,kTISPropertyInputSourceIsSelected));
         BOOL selectable=CFBooleanGetValue(TISGetInputSourceProperty(source,kTISPropertyInputSourceIsSelectCapable));
+        BOOL ascii=CFBooleanGetValue(TISGetInputSourceProperty(source,kTISPropertyInputSourceIsASCIICapable));
+        printf("ASCII capable=%d ",ascii);
         NSString *name=(__bridge NSString*)TISGetInputSourceProperty(source,kTISPropertyLocalizedName);
         printf("%s enabled=%d selectable=%d selected=%d\n", name.UTF8String,enabled,selectable,selected);
         if(enabled && selectable) return 0;
