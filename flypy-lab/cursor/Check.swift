@@ -47,6 +47,8 @@ import Foundation
     var parity = 0
     var total = 0
     var hits: [String: Int] = [:]
+    var top3: [String: Int] = [:]
+    var visible3: [String: Int] = [:]
     while let line = readLine() {
       let v = line.components(separatedBy: "\t")
       guard v.count == 5 else { smokeFailure("replay input") }
@@ -59,11 +61,19 @@ import Foundation
       }
       let word = engine.frame.items.first?.text ?? ""
       if word == v[3] { parity += 1 }
+      if engine.frame.items.prefix(3).contains(where: { $0.text == v[4] }) {
+        visible3[v[0], default: 0] += 1
+      }
+      if engine.frame.items.count < 3 && engine.frame.hasNext { _ = engine.handle("tab") }
+      if engine.frame.visible.prefix(3).contains(where: { $0.text == v[4] }) {
+        top3[v[0], default: 0] += 1
+      }
       if word == v[4] { hits[v[0], default: 0] += 1 }
       total += 1
     }
     if total == 0 { return }
     times.sort()
+    print("Top3 correct", top3, "first row", visible3)
     print("Top1 agreement", parity, "/", total, "correct", hits)
     print(
       "Engine only, continuous replay, keys", times.count, "p50 p95 p99 ms",

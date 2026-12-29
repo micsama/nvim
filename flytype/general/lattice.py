@@ -7,33 +7,37 @@ K = 8
 RANK = 32
 
 
-def decode(scores, factors, states=None):
-    # Viterbi over character choices, including characters outside sentence top-k.
+def ranked(scores, factors, states, limit):
+    """Keep the best prefixes ending at each reading, merging polyphones last."""
     left, right, *gate = factors
-    if len(gate) == 4:
-        return decode_second(scores, factors, states)
     if gate:
         gates = 1 + np.tanh(states[:-1] @ gate[0] + states[1:] @ gate[1])
-    back, nodes = [], []
-    for chars, logits, offset in scores:
-        idx = np.argsort(-logits, kind="stable")[:K]
-        ids = idx + offset
-        value = logits[idx]
-        if nodes:
-            source = left[prev]
-            if gate:
-                source = source * gates[len(back)]
-            paths = value_prev[:, None] + source @ right[ids].T
-            back.append(paths.argmax(axis=0))
-            value = value + paths.max(axis=0)
-        nodes.append([chars[j] for j in idx])
-        prev, value_prev = ids, value
-    j = int(value_prev.argmax())
-    result = [nodes[-1][j]]
-    for row, path in zip(nodes[-2::-1], reversed(back)):
-        j = path[j]
-        result.append(row[j])
-    return "".join(reversed(result))
+    active = []
+    for i, (chars, logits, offset) in enumerate(scores):
+        order = np.argsort(-logits, kind="stable")[:K]
+        ids = offset + order
+        if not i:
+            active = [[(float(logits[j]), chars[j])] for j in order]
+        else:
+            source = left[prev] * gates[i-1] if gate else left[prev]
+            edge = source @ right[ids].T
+            new = []
+            for col, j in enumerate(order):
+                options = [(value + float(edge[row, col]), text)
+                           for row, pool in enumerate(active) for value, text in pool]
+                options.sort(key=lambda item: -item[0])
+                new.append([(value + float(logits[j]), text + chars[j])
+                            for value, text in options[:limit]])
+            active = new
+        prev = ids
+    ranked = sorted((item for pool in active for item in pool), key=lambda item: -item[0])
+    return list(dict.fromkeys(text for _, text in ranked))[:limit]
+
+
+def decode(scores, factors, states=None):
+    if len(factors) == 6:
+        return decode_second(scores, factors, states)
+    return ranked(scores, factors, states, 1)[0]
 
 
 def decode_second(scores, factors, states):

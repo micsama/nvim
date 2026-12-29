@@ -19,13 +19,20 @@ def load_decoder(name, base):
     return (decode_refined if cfg.get("variant") == "refine" else decode), factors
 
 
-def compare(names, fuse, replay=False):
+def compare(names, fuse, replay=False, encoder=None, average=None):
     base = ROOT / "private/cursor-balanced"
-    model = Predictor(base)
+    model = Predictor(base if not encoder else ROOT / "private" / ("cursor-" + encoder))
+    if encoder:
+        original = json.loads((base/"config.json").read_text())
+        assert all(model.cfg[key] == original[key] for key in ("width", "table"))
     decoders = {name: load_decoder(name, base) for name in names}
     if fuse:
         other = Predictor(ROOT / "private" / ("cursor-" + fuse))
         assert model.cfg["table"] == other.cfg["table"]
+    if average:
+        other = Predictor(ROOT / "private" / ("cursor-" + average))
+        assert model.cfg == other.cfg
+        model.w = {k: (v + other.w[k]) * .5 for k, v in model.w.items()}
     results = {}
     for group, left, keys, target in cases(poetry=False):
         if replay and not group.startswith("public-"):
@@ -52,11 +59,15 @@ def compare(names, fuse, replay=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="+")
-    parser.add_argument("--fuse", choices=["balanced-large", "adapt-community", "adapt-control"])
+    modes = parser.add_mutually_exclusive_group()
+    alternatives = ["balanced-large", "adapt-community", "adapt-control"]
+    modes.add_argument("--fuse", choices=alternatives)
+    modes.add_argument("--encoder", choices=alternatives)
+    modes.add_argument("--average", choices=["adapt-community", "adapt-control"])
     parser.add_argument("--replay", action="store_true", help="public rows for CursorCheck")
     args = parser.parse_args()
     if args.replay and len(args.names) != 1:
         parser.error("--replay requires one decoder")
-    results = compare(args.names, args.fuse, args.replay)
+    results = compare(args.names, args.fuse, args.replay, args.encoder, args.average)
     if not args.replay:
         print(json.dumps(results, indent=2))

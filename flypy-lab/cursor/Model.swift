@@ -116,9 +116,10 @@ final class CursorModel {
         sizes, &logits, count)
     }
     guard ok else { return ([], []) }
-    var paths: [(text: String, score: Float)] = [("", 0)]
+    typealias Path = (text: String, score: Float)
+    var paths: [Path] = [("", 0)]
     var first: [String] = []
-    var joint: [(text: String, score: Float, id: Int)] = []
+    var joint: [(id: Int, paths: [Path])] = []
     var pos = 0
     let limit = buckets.count <= 4 ? 12 : 3
     let complete = buckets.count == (bytes.count + 1) / 2
@@ -144,20 +145,27 @@ final class CursorModel {
           }
           for r in 0..<rank { gate[r] = 1 + tanhf(gate[r]) }
         }
-        var nextJoint: [(String,Float,Int)] = []
-        // An unfinished syllable may have multiple readings of one character.
+        // Future edges depend only on the last reading, so three paths per
+        // reading suffice for the best three sentences.
+        var nextJoint: [(Int, [Path])] = []
         for index in readings.prefix(k) {
           let id = Int(b.offset) + index
-          var best: Float = i == 0 ? 0 : -.infinity
-          var text = ""
+          let char = String(b.chars[index])
+          var best: [Path] = i == 0 ? [("", 0)] : []
           for prev in joint {
-            var score = prev.score
+            var edge: Float = 0
             for r in 0..<rank {
-              score += edges[prev.id*rank+r]*gate[r]*edges[(n+id)*rank+r]
+              edge += edges[prev.id*rank+r]*gate[r]*edges[(n+id)*rank+r]
             }
-            if score > best { best = score; text = prev.text }
+            for path in prev.paths {
+              let score = path.score + edge
+              if best.count == 3 && score <= best[2].score { break }
+              let slot = best.firstIndex { score > $0.score } ?? best.count
+              best.insert((path.text, score), at: slot)
+              if best.count > 3 { best.removeLast() }
+            }
           }
-          nextJoint.append((text + String(b.chars[index]),best+logits[pos+index],id))
+          nextJoint.append((id, best.map { ($0.text + char, $0.score + logits[pos+index]) }))
         }
         joint = nextJoint
       }
@@ -172,9 +180,14 @@ final class CursorModel {
       pos += b.chars.count
     }
     var sentences = paths.map(\.text)
-    if let best = joint.max(by: { $0.score < $1.score }) {
-      sentences.removeAll { $0 == best.text }
-      sentences.insert(best.text, at: 0)
+    if !joint.isEmpty {
+      var preferred: [String] = []
+      let ranked = joint.flatMap(\.paths).sorted { $0.score > $1.score }
+      for path in ranked where !preferred.contains(path.text) {
+        preferred.append(path.text)
+        if preferred.count == 3 { break }
+      }
+      sentences = preferred + sentences.filter { !preferred.contains($0) }
     }
     return (sentences, first)
   }

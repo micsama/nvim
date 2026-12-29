@@ -2,7 +2,7 @@
 from itertools import product
 
 import numpy as np
-from general.lattice import decode, decode_refined
+from general.lattice import decode, decode_refined, ranked
 
 
 def check():
@@ -32,6 +32,9 @@ def check():
             weights = factors + ([far_left, far_right] if second else [])
             best = max(product(*choices), key=score)
             assert decode(scores, weights, states) == "".join("abc"[j] for j in best)
+        second = False
+        best3 = sorted(product(*choices), key=score, reverse=True)[:3]
+        assert ranked(scores, factors, states, 3) == ["".join("abc"[j] for j in path) for path in best3]
         unary = "".join(c[v.argmax()] for c, v, _ in scores)
         assert decode_refined(scores, [left*0, right, a, b], states) == unary
 

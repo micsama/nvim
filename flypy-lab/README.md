@@ -6,7 +6,7 @@ Apple Silicon 上的 macOS 双拼输入法。Swift + InputMethodKit，使用本�
 
 ## 试打和对比
 
-按[迁移与训练](../flytype/general/README.md#迁移与训练)生成本地权重后，在 flypy-lab 执行 `bash build-mixed.sh`。打开 build/小鹤混输试打.app，切到 ABC，组字时可以点击切换模型。数字 1–9 选词，Option 加数字输入字面数字。联合解码只替换完整双拼的首选，半码和单字沿用基础模型。三组候选写入本机 comparison.jsonl，可暂停。系统输入法单独记录 ime.jsonl。
+按[迁移与训练](../flytype/general/README.md#迁移与训练)生成本地权重后，在 flypy-lab 执行 `bash build-mixed.sh`。打开 build/小鹤混输试打.app，切到 ABC，组字时可以点击切换模型。数字 1–9 选词，Option 加数字输入字面数字。试打窗口可选 778 万参数的 balanced、同模型加联合解码、1579 万参数的 balanced-large。联合解码为多字输入计算前三条整句路径，末字只打声母时也生效。单字仍由基础模型预测。三组候选写入本机 comparison.jsonl，可暂停。系统输入法单独记录 ime.jsonl。
 
 ## 从源码使用
 

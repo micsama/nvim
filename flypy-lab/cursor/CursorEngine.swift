@@ -10,7 +10,7 @@ final class CursorEngine: ConversionEngine {
   private let script = Bundle.main.resourceURL.flatMap { try? ScriptModel(at: $0) }
   private lazy var models: [CursorModel] = {
     guard let root = Bundle.main.resourceURL else { return [] }
-    return [model] + ["gated","global-large"].compactMap {
+    return [model] + ["gated","balanced-large"].compactMap {
       try? CursorModel(at: root.appendingPathComponent($0))
     }
   }()
