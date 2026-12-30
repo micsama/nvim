@@ -12,7 +12,7 @@ import InputMethodKit
     for c in "nihc" { _ = probe.handle(String(c)) }
     guard !probe.frame.items.isEmpty else { smokeFailure("No candidates") }
     if CommandLine.arguments.contains("--check") {
-      print("PASS  IMK bundle, controller, shared model and candidates")
+      print("PASS  IMK bundle, controller, shared model and candidates", probe.currentModel)
       return
     }
     guard let server = IMKServer(name: name, bundleIdentifier: id) else {
@@ -20,5 +20,6 @@ import InputMethodKit
     }
     withExtendedLifetime(server) { app.run() }
     FeedbackLog.live?.flush()
+    PersonalLexicon.live.flush()
   }
 }

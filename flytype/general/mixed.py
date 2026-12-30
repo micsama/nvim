@@ -3,8 +3,8 @@ import json
 import re
 from collections import Counter
 from general.expand import DATA
-from general.inbox import READ, reserved
-from general.prepare import convert
+from general.inbox import reserved
+from general.prepare import READ, convert
 
 
 def prepare():

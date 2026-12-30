@@ -2,12 +2,16 @@
 .cache/
 .ruff_cache/
 __pycache__/
-data/*.jsonl
+build/
+*.app/
+*.jsonl
 *.npz
 data/corpus/
-
+data/confirm/
 private/
-小鹤语料箱.app/
+results/replay-*
+
+# Only the two public baseline checkpoints belong in Git.
 checkpoints/*
 !checkpoints/cursor-v2/
 !checkpoints/social-v1/
@@ -16,4 +20,3 @@ checkpoints/*/*
 !checkpoints/cursor-v2/encoder.safetensors
 !checkpoints/social-v1/config.json
 !checkpoints/social-v1/encoder.safetensors
-*.jsonl

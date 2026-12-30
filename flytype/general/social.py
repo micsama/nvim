@@ -6,11 +6,10 @@ import hashlib
 import multiprocessing
 from collections import Counter
 from general.dataset import ROOT
-from general.prepare import convert
+from general.prepare import READ, convert
 from general.prepare_data import BASE, digest
 
 DIR = BASE.parent / "lccc"
-READ = json.loads((ROOT.parent / "flypy-lab/cursor/assets/readings.json").read_text())
 
 
 def dialogs(name):

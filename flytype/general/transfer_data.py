@@ -16,10 +16,11 @@ def check(blob, digest, name):
         raise ValueError(f"snapshot mismatch: {name}")
 
 
-def transfer(action, archive, feedback=False):
+def transfer(action, archive, feedback=False, books=False):
     os.umask(0o077)
     logs = ['ime.jsonl','comparison.jsonl'] if feedback else []
-    entries = [line.split("  ", 1) for line in MANIFEST.read_text().splitlines()]
+    manifest = MANIFEST.with_name("training-books.sha256") if books else MANIFEST
+    entries = [line.split("  ", 1) for line in manifest.read_text().splitlines()]
     if action == "pack":
         archive.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=3) as z:
@@ -54,5 +55,6 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["pack","restore"])
     parser.add_argument("archive", type=Path)
     parser.add_argument("--feedback",action="store_true")
+    parser.add_argument("--books", action="store_true", help="use the Chinese textbook training split")
     args = parser.parse_args()
-    transfer(args.action, args.archive, args.feedback)
+    transfer(args.action, args.archive, args.feedback, args.books)

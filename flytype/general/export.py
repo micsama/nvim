@@ -14,8 +14,11 @@ parser.add_argument("--cursor", action="store_true")
 parser.add_argument("--checkpoint", type=Path)
 parser.add_argument("--out", type=Path)
 parser.add_argument("--lattice",type=Path)
+parser.add_argument("--phrases", action="store_true")
 args = parser.parse_args()
 cursor = args.cursor
+if args.phrases and (not cursor or not args.lattice or args.lattice.name != "lattice-half"):
+    parser.error("--phrases requires --cursor and lattice-half")
 folder = args.checkpoint or ROOT / "checkpoints" / ("cursor-v2" if cursor else "social-v1")
 cfg = json.loads((folder / "config.json").read_text())
 if cfg.get("architecture")=="transformer":
@@ -39,7 +42,7 @@ def write_tensor(key, file):
     array("f", (x for (x,) in values)).tofile(file)
 
 
-out = args.out or ROOT.parent / "flypy-lab/models" / ("cursor" if cursor else "social")
+out = args.out or ROOT / "build/models" / ("cursor" if cursor else "social")
 out.mkdir(exist_ok=True, parents=True)
 stem = "script" if "alphabet" in cfg else "syllables"
 with (out / (stem+".bin")).open("wb") as f:
@@ -84,8 +87,23 @@ if args.lattice:
     meta = json.loads((args.lattice/"config.json").read_text())
     if meta.get("variant") in ("refine", "second"):
         parser.error("This decoder currently supports offline evaluation only")
-    assert meta["base"] == folder.name
-    rows.update(checkpoint=args.lattice.name, rank=meta["rank"], topK=meta["k"])
+    name = args.lattice.name
+    if folder.name in ("cursor-scale", "cursor-library", "cursor-library-control") and name == "lattice-prefix":
+        # Keep the decoder fixed for the data comparison. Character and code
+        # ordering must match, including the offsets used by the edge tables.
+        original = json.loads((folder.parent / meta["base"] / "config.json").read_text())
+        if cfg != original or list(cfg["table"]) != list(original["table"]):
+            parser.error("Incompatible vocabulary or encoder")
+        name = folder.name.replace("cursor-", "lattice-")
+    elif meta["base"] != folder.name:
+        parser.error("Lattice was trained with a different encoder")
+    if args.phrases:
+        import shutil
+        shutil.copyfile(ROOT/"private/scale-data/phrase-prior.tsv", out/"phrase-prior.tsv")
+        name = "lattice-phrases"
+    rows.update(checkpoint=name, rank=meta["rank"], topK=meta["k"])
+    if "contextWeight" in meta:
+        rows["contextWeight"] = meta["contextWeight"]
     with np.load(args.lattice/"edges.npz") as edges, (out/"edges.bin").open("wb") as fp:
         for key in ("left","right","before","after"):
             edges[key].astype("<f4").tofile(fp)

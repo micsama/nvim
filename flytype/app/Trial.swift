@@ -177,6 +177,36 @@ import AppKit
       smokeCheck(!engine.frame.expanded && engine.frame.page == 0)
       press("", 53)
       print("PASS  Caps Lock literal commit, Tab expansion, next row, Shift-Tab, idle pass-through")
+      edit.string = ""
+      edit.setSelectedRange(NSRange(location: 0, length: 0))
+      for c in "dnduvingti" { press(String(c)) }
+      press("\t", 48)
+      smokeCheck(engine.frame.expanded)
+      edit.list.checkVisibleWidths()
+      do { try edit.list.snapshot(to: "results/expanded-words.png") }
+      catch { smokeFailure(error.localizedDescription) }
+      guard let single = engine.frame.visible.firstIndex(where: { $0.engineIndex == 2 }) else {
+        smokeFailure("missing single in expanded grid")
+      }
+      edit.list.clickCandidate(single)
+      smokeCheck(engine.frame.raw == "duvingti" && engine.frame.expanded && engine.frame.page == 0)
+      edit.list.checkVisibleWidths()
+      while !engine.frame.items.contains(where: { $0.engineIndex == 2 }) && engine.frame.hasNext {
+        press("\t", 48)
+      }
+      guard let index = engine.frame.items.firstIndex(where: { $0.engineIndex == 2 }) else {
+        smokeFailure("missing second single")
+      }
+      press(String(index + 1))
+      smokeCheck(engine.frame.raw == "vingti" && engine.frame.expanded && engine.frame.active == 0)
+      edit.list.checkVisibleWidths()
+      do { try edit.list.snapshot(to: "results/expanded-after-picks.png") }
+      catch { smokeFailure(error.localizedDescription) }
+      press("", 53)
+      smokeCheck(!engine.frame.expanded && engine.frame.composing)
+      press("", 53)
+      smokeCheck(!engine.frame.composing)
+      print("PASS  full labels and expanded mouse and number picks")
       edit.string = "我们明天"
       edit.setSelectedRange(NSRange(location: 4, length: 0))
       for c in "zdquba" { press(String(c)) }

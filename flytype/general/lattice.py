@@ -5,9 +5,19 @@ from general.eval import Predictor, ROOT
 
 K = 8
 RANK = 32
+CONTEXT_WEIGHT = .75
 
 
-def ranked(scores, factors, states, limit):
+def blend_context(model, keys, left, raw, states):
+    if not left or not raw:
+        return raw, states
+    base, h = model.features(keys)
+    w = CONTEXT_WEIGHT
+    return ([(c, w*v + (1-w)*b) for (c, v), (_, b) in zip(raw, base, strict=True)],
+            w*states + (1-w)*h)
+
+
+def ranked(scores, factors, states, limit, *, phrases=(), contextual=False):
     """Keep the best prefixes ending at each reading, merging polyphones last."""
     left, right, *gate = factors
     if gate:
@@ -30,8 +40,40 @@ def ranked(scores, factors, states, limit):
                             for value, text in options[:limit]])
             active = new
         prev = ids
-    ranked = sorted((item for pool in active for item in pool), key=lambda item: -item[0])
-    return list(dict.fromkeys(text for _, text in ranked))[:limit]
+    raw = {}
+    for pool in active:
+        for score, text in pool:
+            raw[text] = max(raw.get(text, -np.inf), score)
+    if not phrases:
+        return sorted(raw, key=raw.get, reverse=True)[:limit]
+    # A whole phrase can be outside the beam. Score it with exactly the same
+    # unaries and transitions. The last initial may cover multiple readings.
+    weights = dict(phrases)
+    for text in sorted(weights.keys() - raw.keys()):
+        total = 0.
+        for i, (ch, (chars, logits, offset)) in enumerate(zip(text, scores, strict=True)):
+            opt = []
+            for j, c in enumerate(chars):
+                if c == ch:
+                    edge = 0.
+                    if i:
+                        source = left[previous] * gates[i-1] if gate else left[previous]
+                        edge = source @ right[offset+j]
+                    opt.append((total + edge + logits[j], offset+j))
+            if not opt:
+                total = -np.inf
+                break
+            total, previous = max(opt)
+        raw[text] = total
+    span = 4.5 if contextual else 2.4
+    best = max(raw.values())
+    # An initial spans several buckets. The caller passes the coefficient
+    # for complete/partial keys in the term weights.
+    def value(text):
+        gap = float(raw[text] - best)
+        base = gap / np.sqrt(1 + (gap/span)**2) if np.isfinite(gap) else -span
+        return base + weights.get(text, 0.), raw[text]
+    return sorted(raw, key=value, reverse=True)[:limit]
 
 
 def decode(scores, factors, states=None):
@@ -97,6 +139,25 @@ def decode_refined(scores, factors, states):
     return "".join(chars[j] for chars, j in zip(nodes, result[0].argmax(axis=1)))
 
 
+def open_score(xp, unary, edges, valid, choices):
+    """Marginalize complete attested paths, with a small diversity term."""
+    labels, order, counts = choices
+    match = labels[:, :, :, None] == order[:, None, :, :]
+    present = (match.any(axis=-1) | ~valid[:, None, :]).all(axis=-1)
+    cols = xp.argmax(match, axis=-1)
+    batch = xp.arange(cols.shape[0])[:, None, None]
+    pos = xp.arange(cols.shape[2])[None, None, :]
+    node = unary[batch, pos, cols]
+    edge = edges[batch, pos[:, :, :-1], cols[:, :, :-1], cols[:, :, 1:]]
+    scores = (node * valid[:, None, :]).sum(axis=-1)
+    scores += (edge * valid[:, None, 1:]).sum(axis=-1)
+    marginal = xp.logsumexp(xp.where(present, scores, -float("inf")), axis=1)
+    # Temper frequency differences, keeping less frequent attested readings viable.
+    weight = xp.where(present, xp.log1p(counts.astype(xp.float32)), 0.)
+    mean = (weight * scores).sum(axis=1) / weight.sum(axis=1)
+    return .75 * marginal + .25 * mean
+
+
 def evaluate(model, rows, factors, decoder=decode):
     stats = dict(total=0, baseline=0, joint=0, fixed=0, broken=0)
     for keys, target in rows:
@@ -105,8 +166,9 @@ def evaluate(model, rows, factors, decoder=decode):
         if not raw:
             continue
         scores = [(c,v,model.code[keys[2*i:2*i+2]][2].start) for i,(c,v) in enumerate(raw)]
-        old = "".join(c[v.argmax()] for c,v in raw)==target
-        new = decoder(scores, factors, states)==target
+        answers = target if isinstance(target, set) else {target}
+        old = "".join(c[v.argmax()] for c,v in raw) in answers
+        new = decoder(scores, factors, states) in answers
         stats["baseline"] += old
         stats["joint"] += new
         stats["fixed"] += new and not old
@@ -138,18 +200,31 @@ def train(BASE, OUT, experiment, gated, variant=None):
             params = {k: mx.array(weights[k]) for k in ("left","right")}
         for k in ("before","after"):
             params[k] = mx.zeros((base.D,RANK))
+    multi = variant in ("half", "prefix")
     second = variant == "second"
     if variant:
-        train = base.adaptation(train, cfg, variant)
+        if multi:
+            from general.windows import Windows
+            windows = Windows(cfg, np.array(allowed))
+            assert windows.initials == model.cfg["initials"]
+            context_limit = sum(base.DILATIONS) if variant == "prefix" else 0
+            train = windows.multi_targets(train, rng, 100000, K, context_limit)
+            print("conditioned rows", int((train[:, 1, 0] < 0).sum()), flush=True)
+            print("multi-answer rows (full, half)", [
+                int((part[:, -1, 1] > 0).sum()) for part in np.split(train, 2)
+            ], flush=True)
+            allowed = mx.array(windows.lattice_choices())
+        else:
+            train = base.adaptation(train, cfg, variant)
         with np.load(ROOT/"private/lattice-gated/edges.npz") as weights:
             params = {k: mx.array(weights[k]) for k in weights.files}
         if second:
             for k in ("left", "right"):
                 params["far_"+k] = .1 * params[k]
-    opt = optim.AdamW(learning_rate=.0005 if gated else .008)
+    opt = optim.AdamW(learning_rate=.0001 if multi else .0005 if gated else .008)
     opt.init(params)
 
-    def loss(p, ids, unary, valid, h):
+    def loss(p, ids, unary, valid, h, choices):
         # Gold is column zero. Subtract its path score from the log partition.
         source = p["left"][ids[:,:-1]]
         if gated:
@@ -177,6 +252,8 @@ def train(BASE, OUT, experiment, gated, variant=None):
             update = unary[:,i] + mx.logsumexp(alpha[:,:,None]+edge, axis=1)
             alpha = mx.where(valid[:,i,None], update, alpha)
             gold = gold + mx.where(valid[:,i], unary[:,i,0]+edge[:,0,0], 0.)
+        if multi:
+            gold = open_score(mx, unary, edges, valid, choices)
         return (mx.logsumexp(alpha, axis=1)-gold).sum()/valid.sum()
 
     grad = mx.value_and_grad(loss)
@@ -184,14 +261,30 @@ def train(BASE, OUT, experiment, gated, variant=None):
     def step(p, state, data):
         opt.state = state
         x, y = data[:,0], data[:,1]
-        choices = allowed[x]
         h = encoder.states(x) if "transformer" in model.cfg else encoder.encode(x)
+        if multi:
+            labels = data[:, 1:-1]
+        if variant == "prefix":
+            # Encode fixed Han with the keys, then start the CRF at the first
+            # undecided syllable. No unary or transition loss on the prefix.
+            cut = (x >= allowed.shape[0]).sum(axis=1)
+            pos = mx.arange(x.shape[1])[None, :] + cut[:, None]
+            valid = pos < x.shape[1]
+            idx = mx.minimum(pos, x.shape[1] - 1)
+            batch = mx.arange(x.shape[0])[:, None]
+            x = mx.where(valid, x[batch, idx], 0)
+            labels = mx.where(valid[:, None, :],
+                              mx.take_along_axis(labels, idx[:, None, :], axis=-1), -1)
+            y = labels[:, 0]
+            h = CONTEXT_WEIGHT * h[batch, idx] + (1 - CONTEXT_WEIGHT) * encoder.states(x)
+        choices = allowed[x]
         logits = mx.take_along_axis(encoder.head(h),mx.maximum(choices,0),axis=2)
         scores = mx.where(choices>=0, logits, -1e4)
         order = mx.argsort(mx.where(mx.arange(choices.shape[-1])==y[:,:,None], -1e5, -scores),axis=-1)[:,:,:K]
         ids = mx.take_along_axis(choices, order, axis=2)
         unary = mx.take_along_axis(scores, order, axis=2)
-        val,g = grad(p, mx.maximum(ids,0), unary, y>=0, h)
+        targets = (labels, order, data[:,-1,:K]) if multi else ()
+        val,g = grad(p, mx.maximum(ids,0), unary, y>=0, h, targets)
         return opt.apply_gradients(g,p), opt.state, val
 
     run = mx.compile(step)
@@ -200,6 +293,15 @@ def train(BASE, OUT, experiment, gated, variant=None):
     for x,y in dev:
         keys = [table[i] for i in x if i]
         rows.append(("".join(keys),"".join(cfg["table"][k][j] for k,j in zip(keys,y))))
+    if multi:
+        from collections import defaultdict
+        answers = defaultdict(set)
+        for keys, text in rows:
+            if len(text) >= 2:
+                for n in {2, len(text)}:
+                    answers[keys[:2*n]].add(text[:n])
+                    answers[keys[:2*n-1]].add(text[:n])
+        rows = list(answers.items())
     OUT.mkdir(exist_ok=True)
     best = -1
     for epoch in range(2):
@@ -225,7 +327,10 @@ def train(BASE, OUT, experiment, gated, variant=None):
         if stats["joint"] > best:
             best = stats["joint"]
             np.savez(OUT/"edges.npz",**dict(zip(names,factors)))
-            (OUT/"config.json").write_text(json.dumps(dict(base=BASE.name,k=K,rank=RANK,epoch=epoch+1,dev=stats,variant=variant,rows=len(train))))
+            meta = dict(base=BASE.name,k=K,rank=RANK,epoch=epoch+1,dev=stats,variant=variant,rows=len(train))
+            if multi:
+                meta.update(contextWeight=CONTEXT_WEIGHT, objective="multi-path-log-frequency")
+            (OUT/"config.json").write_text(json.dumps(meta))
 
 
 def test_full(BASE, OUT):
@@ -248,7 +353,7 @@ if __name__ == "__main__":
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--base", choices=["wide","balanced"], default="balanced")
     parser.add_argument("--gated",action="store_true")
-    parser.add_argument("--adapt", choices=["control", "community", "second", "refine"])
+    parser.add_argument("--adapt", choices=["control", "community", "second", "refine", "half", "prefix"])
     args = parser.parse_args()
     if args.adapt:
         args.gated = True

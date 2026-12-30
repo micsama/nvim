@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 out="小鹤语料箱.app/Contents"
 mkdir -p "$out/MacOS" "$out/Resources"
 mkdir -pm 700 private/投放
-cp ../flypy-lab/build/FlyCursor.app/Contents/Resources/FlypyLab.tiff "$out/Resources/"
+cp build/FlyCursor.app/Contents/Resources/FlypyLab.tiff "$out/Resources/"
 cat > "$out/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -17,6 +17,6 @@ cat > "$out/Info.plist" <<'EOF'
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 EOF
-xcrun swiftc -parse-as-library -O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" general/Inbox.swift -o "$out/MacOS/Inbox"
+xcrun swiftc -parse-as-library -O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" general/Inbox.swift -o "$out/MacOS/Inbox"
 codesign --force --sign - 小鹤语料箱.app
 codesign --verify --deep --strict 小鹤语料箱.app

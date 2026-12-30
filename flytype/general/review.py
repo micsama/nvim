@@ -29,7 +29,9 @@ def save(name, rows):
 
 
 def collect(events):
+    prior = None
     models = {}
+    decoders = {}
     erased = {e["id"] for e in events if e["action"] == "backspace"}
     for e in events:
         picks = e.get("picks")
@@ -42,15 +44,43 @@ def collect(events):
             continue
         pool = [s for s in picks[0]["top"] if len(s) == len(text)]
         name = e["model"]
-        if name not in models:
-            models[name] = Predictor(name if name == "cursor-v2" else ROOT/"private"/name)
-        raw = direct(models[name].scores(keys, left), 9)
+        if name in ("lattice-scale", "lattice-library"):
+            base = name.replace("lattice-", "cursor-")
+        elif name in ("lattice-gated", "lattice-half", "lattice-prefix", "lattice-phrases"):
+            base = "cursor-balanced"
+        else:
+            base = name
+        if base not in models:
+            models[base] = Predictor(base if base == "cursor-v2" else ROOT/"private"/base)
+        model = models[base]
+        scores, states = model.features(keys, left)
+        if name in ("lattice-half", "lattice-prefix", "lattice-scale", "lattice-library", "lattice-phrases"):
+            from general.lattice import blend_context
+            scores, states = blend_context(model, keys, left, scores, states)
+        raw = direct(scores, 9)
+        if base != name and len(scores) > 1:
+            from general.joint_eval import load_decoder
+            from general.lattice import ranked
+            if name not in decoders:
+                decoder = "prefix" if name in ("lattice-scale", "lattice-library") else name.removeprefix("lattice-")
+                _, decoders[name] = load_decoder(decoder, ROOT/"private/cursor-balanced")
+            nodes = [(c, v, model.code[keys[2*i:2*i+2]][2].start)
+                     for i, (c, v) in enumerate(scores)]
+            terms = ()
+            if name == "lattice-phrases":
+                from general.phrase_counts import bonuses, load
+                if prior is None:
+                    prior = load()
+                terms = bonuses(prior, keys)
+            raw = ranked(nodes, decoders[name], states, 9, phrases=terms,
+                         contextual=left[-1:] in model.context)
         shown = pool[0] if pool else None
         pool.extend(raw)
         yield dict(id=e["id"], left=left, keys=keys, committed=text,
                    model=e["model"], shown=shown, raw=raw,
                    edited=e["id"] in erased,
-                   manual=len(picks)>1 or picks[0]["rank"]>1,
+                   manual=(e["signal"] in ("explicit", "segmented") if "signal" in e
+                           else len(picks)>1 or picks[0]["rank"]>1),
                    choices=list(dict.fromkeys([text]+pool)))
 
 

@@ -69,9 +69,9 @@ final class ScriptModel {
       if size == 1 { text += part }
       else {
         guard part.count <= 48 else { return nil }
-        let (sentences, first) = model.decode(part, left: left+text)
-        guard let top = sentences.first ?? first.first else { return nil }
-        text += top
+        let prediction = model.decode(part, left: left+text)
+        guard let top = prediction.sentences.first ?? prediction.first.first else { return nil }
+        text += top.text
       }
     }
     return text

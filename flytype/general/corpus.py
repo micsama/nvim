@@ -55,7 +55,7 @@ def restore():
             if path in guides:
                 (DATA / (Path(path).parent.name + ".md")).write_bytes(archive.extractfile(member).read())
     prepare.prepare()
-    cache = Path(os.environ.get("TMPDIR", "/tmp")) / "flypy-lab-swift-cache"
+    cache = Path(os.environ.get("TMPDIR", "/tmp")) / "flytype-swift-cache"
     subprocess.run(["xcrun", "swiftc", "-O", "-module-cache-path", cache,
                     ROOT / "general/simplify.swift", "-o", prepare_data.BASE / "simplify"], check=True)
     prepare_data.build()

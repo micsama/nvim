@@ -4,7 +4,7 @@ import InputMethodKit
 
 @objc(FlyInputController)
 final class FlyInputController: IMKInputController {
-  private lazy var engine: (any ConversionEngine)? = CursorEngine(log: FeedbackLog.live)
+  private lazy var engine = CursorEngine(log: FeedbackLog.live, personal: PersonalLexicon.live)
   // IMK consults the candidate panel while routing events across client sessions.
   // Keep one panel alive for the lifetime of the server.
   private static var sharedList: IMKCandidates?
@@ -191,6 +191,11 @@ final class FlyInputController: IMKInputController {
   @objc func blueStyle(_ sender: Any) { style(1) }
   @objc func greenStyle(_ sender: Any) { style(2) }
   @objc func darkStyle(_ sender: Any) { style(3) }
+  @objc func toggleLearning(_ sender: Any) { PersonalLexicon.live.enabled.toggle() }
+  @objc func forgetTerm(_ sender: NSMenuItem) {
+    guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+    PersonalLexicon.live.forget(pair[1], keys: pair[0])
+  }
   @objc func toggleFeedback(_ sender: Any) { FeedbackLog.live?.enabled.toggle() }
   @objc func showFeedback(_ sender: Any) {
     guard let log = FeedbackLog.live else { return }
@@ -216,7 +221,31 @@ final class FlyInputController: IMKInputController {
     menu.addItem(.separator())
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    menu.addItem(withTitle: "小鹤前文 " + version, action: nil, keyEquivalent: "")
+    let model = engine?.currentModel ?? "未加载"
+    let name: String
+    switch model {
+    case "lattice-gated": name = "balanced + gated"
+    case "lattice-half": name = "balanced + gated（半码增强）"
+    case "lattice-phrases": name = "半码增强 + 成语诗文"
+    case "lattice-prefix": name = "balanced + gated（固定前文）"
+    case "lattice-scale": name = "scale + gated（语料扩容）"
+    case "lattice-library": name = "library + gated（教材与诗文）"
+    default: name = model
+    }
+    menu.addItem(withTitle: "小鹤前文 " + version + " · " + name, action: nil, keyEquivalent: "")
+    let store = PersonalLexicon.live
+    let learn = menu.addItem(
+      withTitle: "本机个人词库与主动选词学习", action: #selector(toggleLearning(_:)), keyEquivalent: "")
+    learn.target = self
+    learn.state = store.enabled ? .on : .off
+    if store.failed {
+      menu.addItem(withTitle: "个人词库读写失败，已暂停", action: nil, keyEquivalent: "")
+    } else if store.enabled, !IsSecureEventInputEnabled(), let last = store.latest {
+      let forget = menu.addItem(
+        withTitle: "忘记最近学习的「" + last.text + "」", action: #selector(forgetTerm(_:)), keyEquivalent: "")
+      forget.representedObject = [last.keys, last.text]
+      forget.target = self
+    }
     let toggle = menu.addItem(
       withTitle: "记录本机选词和前文", action: #selector(toggleFeedback(_:)), keyEquivalent: "")
     toggle.target = self

@@ -1,0 +1,5 @@
+title	repository	revision	license	manifest_sha256
+Hello 算法	krahets/hello-algo	c6fbbed2f1eae7e896057e51faa80d58b7ea3fff	CC BY-NC-SA 4.0	e021e271d30949fcc60a1e54e5b6516302e5c1c4ba66888ac83126777e5af6af
+rCore 操作系统教程	rcore-os/rCore-Tutorial-Book-v3	fe16ac12feea76333a6d189bbabf09594ff94cef	GPL-3.0	30024a1c0b33e21daf9f60ef40f9d3b8802afd5c8b74039124a49b7191dd8c35
+Go Web 编程	astaxie/build-web-application-with-golang	c294b087b96d99d2593ad8f470151af5354bb57f	BSD-3-Clause	444c6e45e5db1d945ad6c1786bb31479583c279c73b46acbe4d90d477145757c
+动手学深度学习	d2l-ai/d2l-zh	e6b18ccea71451a55fcd861d7b96fddf2587b09a	CC BY-SA 4.0	b4c0e3b61eeb0a1d4d9e1eed2f6a93b4ffc991c05b4b989735403ae8435b0d85

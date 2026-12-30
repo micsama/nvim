@@ -6,8 +6,8 @@ import tarfile
 from collections import Counter
 from multiprocessing import get_context
 from general.expand import DATA
-from general.inbox import READ, reserved
-from general.prepare import convert
+from general.inbox import reserved
+from general.prepare import READ, convert
 
 
 def samples():
@@ -39,15 +39,20 @@ def align(text):
         return row["keys"]
 
 
+def simplifier():
+    script = 'import Foundation; while let s = readLine() { print(s.applyingTransform(StringTransform("Traditional-Simplified"), reverse:false)!) }'
+    binary = DATA/"simplify"
+    subprocess.run(["xcrun","swiftc","-module-cache-path",str(DATA/"swift-cache"),"-o",str(binary),"-"],input=script,text=True,check=True)
+    return binary
+
+
 def prepare():
     blocked = reserved()
     for part in ("dev","test"):
         blocked.update(json.loads(l)["keys"] for l in (DATA/f"tech/{part}.jsonl").open())
     seen = set()
     stats = Counter()
-    script = 'import Foundation; while let s = readLine() { print(s.applyingTransform(StringTransform("Traditional-Simplified"), reverse:false)!) }'
-    binary = DATA/"simplify"
-    subprocess.run(["xcrun","swiftc","-module-cache-path",str(DATA/"swift-cache"),"-o",str(binary),"-"],input=script,text=True,check=True)
+    binary = simplifier()
     tmp = DATA/"poetry.tmp"
     import itertools
     rows = samples()

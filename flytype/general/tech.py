@@ -6,7 +6,7 @@ import tarfile
 from collections import Counter
 from contextlib import ExitStack
 from general.dataset import ROOT
-from general.prepare import convert
+from general.prepare import READ, convert
 
 DATA = ROOT / "data/corpus"
 OUT = DATA / "tech"
@@ -32,7 +32,6 @@ def prepare(docs, source):
             for line in rows:
                 seen.add(line.split("\t")[0 if name.endswith("mdn.tsv") else 1])
     seen.update(json.loads(line)["keys"] for line in (ROOT / "data/examples.jsonl").open())
-    readings = json.loads((ROOT.parent / "flypy-lab/cursor/assets/readings.json").read_text())
     vocab = json.loads((ROOT / "checkpoints/cursor-v2/config.json").read_text())["table"]
     stats, outside = Counter(), Counter()
     unique = set()
@@ -65,7 +64,7 @@ def prepare(docs, source):
                 if key in seen or any(k in key for k in fixed):
                     stats["reserved_or_duplicate"] += 1
                     continue
-                if any(c not in readings.get(k, "") for c,k in row["alignment"]):
+                if any(c not in READ.get(k, "") for c,k in row["alignment"]):
                     stats["misaligned"] += 1
                     continue
                 seen.add(key)

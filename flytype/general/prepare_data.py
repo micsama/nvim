@@ -7,7 +7,7 @@ import re
 import subprocess
 from collections import Counter, defaultdict
 from general.dataset import ROOT, read_rows
-from general.prepare import convert
+from general.prepare import READ, convert
 
 BASE = ROOT / "data/corpus/tatoeba"
 DATA = BASE / "cmn.tsv.bz2"
@@ -34,7 +34,6 @@ def build():
         check=True,
     ).stdout.splitlines()
     assert len(cleaned) == len(sentences)
-    readings = json.loads((ROOT.parent / "flypy-lab/cursor/assets/readings.json").read_text())
     mdn = read_rows(ROOT / "data/examples.jsonl")
     fixed = [
         line.split("\t")
@@ -52,7 +51,7 @@ def build():
 
     def legal(k, t):
         return len(k) == 2 * len(t) and all(
-            c in readings.get(k[i * 2 : i * 2 + 2], "") for i, c in enumerate(t)
+            c in READ.get(k[i * 2 : i * 2 + 2], "") for i, c in enumerate(t)
         )
 
     for row in mdn["train"]:

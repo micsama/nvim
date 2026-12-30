@@ -10,10 +10,9 @@ import unicodedata
 from collections import Counter
 from datetime import datetime
 from uuid import uuid4
-from general.prepare import convert, root
+from general.prepare import READ, convert, root
 
 PRIVATE = root / "private"
-READ = json.loads((root.parent / "flypy-lab/cursor/assets/readings.json").read_text())
 
 
 def reserved(data=root / "data"):

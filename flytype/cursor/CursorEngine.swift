@@ -1,10 +1,12 @@
 import Foundation
 
-/// An entry consumes either the whole active span or one syllable.
+/// Each candidate consumes its own span of the pending keys.
 final class CursorEngine: ConversionEngine {
   private var model: CursorModel
+  var currentModel: String { model.checkpoint }
   var contextLength: Int { model.contextLength }
   private let feedback: FeedbackSession?
+  private let personal: PersonalLexicon?
   private static let shared = Bundle.main.resourceURL.flatMap { try? CursorModel(at: $0) }
   #if MIXED
   private let script = Bundle.main.resourceURL.flatMap { try? ScriptModel(at: $0) }
@@ -17,7 +19,6 @@ final class CursorEngine: ConversionEngine {
   var comparisonLog = FeedbackLog.live
   private var switches: [String] = []
   private var logRevision: Int?
-  var currentModel: String { model.checkpoint }
   var modelCount: Int { models.count }
 
   func switchModel(_ index: Int) {
@@ -56,10 +57,12 @@ final class CursorEngine: ConversionEngine {
   private var pool: [Entry] = []
   private(set) var frame = Frame()
 
-  init?(root: URL? = nil, log: FeedbackLog? = nil) {
+  init?(root: URL? = nil, log: FeedbackLog? = nil, personal: PersonalLexicon? = nil) {
     let net = root.map { try? CursorModel(at: $0) } ?? Self.shared
     guard let net else { return nil }
-    feedback = log.map { FeedbackSession($0, model: net.checkpoint) }
+    self.personal = personal
+    feedback = log == nil && personal == nil ? nil
+      : FeedbackSession(log, model: net.checkpoint, personal: personal)
     model = net
   }
   func setCaretPrefix(_ text: String?) {
@@ -91,28 +94,28 @@ final class CursorEngine: ConversionEngine {
     let top = min(row, max(frame.firstRow, row + 1 - Frame.rows))
     frame.display(pool, target: row, column: column, top: top, expanded: expanded)
   }
-  private func refresh() -> Effect {
+  private func refresh(expanded: Bool = false) -> Effect {
     if pending.isEmpty { return commit(chosen) }
     frame = Frame(raw: pending, marked: chosen + pending)
     pool = candidates(pending, left: prefix + chosen, model: model, whole: chosen.isEmpty)
     let measureStart = KeyTiming.now()
-    frame.fit(pool)
+    frame.fit(pool, expanded: expanded)
     KeyTiming.sample.measure = KeyTiming.ms(measureStart)
-    show(0, expanded: false)
+    show(0, expanded: expanded)
     return Effect()
   }
   private func candidates(_ pending: String, left: String, model: CursorModel, whole: Bool) -> [Entry] {
     let keys = pending.lowercased()
-    let (sentences, first) = model.decode(keys, left: left)
-    let complete = sentences.map { Entry(text: $0, engineIndex: pending.count) }
-    var pool = Array(complete.prefix(5))
+    let prediction = model.decode(keys, left: left, personal: personal?.bonuses(keys) ?? [:])
+    let complete = prediction.sentences
+    let leading = prediction.prefix == nil ? 5 : 3
+    var pool = Array(complete.prefix(leading))
+    if let prefix = prediction.prefix { pool.insert(prefix, at: 1) }
     let code = String(keys.prefix(2))
-    var seen = Set(first)
-    for text in first {
-      pool.append(Entry(text: text, engineIndex: code.count))
-    }
+    var seen = Set(prediction.first.map(\.text))
+    pool.append(contentsOf: prediction.first)
     // Keep the first four individual characters accessible even for ambiguous words.
-    pool.insert(contentsOf: complete.dropFirst(5), at: min(9, pool.count))
+    pool.insert(contentsOf: complete.dropFirst(leading), at: min(9, pool.count))
     if let chars = model.readings[code] {
       for ch in chars where seen.insert(String(ch)).inserted {
         pool.append(Entry(text: String(ch), engineIndex: 2))
@@ -121,11 +124,11 @@ final class CursorEngine: ConversionEngine {
     let raw = Entry(text: pending, engineIndex: pending.count)
     pool.insert(
       raw,
-      at: sentences.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
+      at: complete.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
     #if MIXED
     if let text = script?.candidate(pending, left: left, model: model) {
       let entry = Entry(text: text, engineIndex: pending.count)
-      pool.removeAll { $0 == entry }
+      pool.removeAll { $0.text == text && $0.engineIndex == pending.count }
       pool.insert(entry, at: 0)
     }
     #endif
@@ -143,7 +146,7 @@ final class CursorEngine: ConversionEngine {
     if entry.isSymbol { return commit(entry.text) }
     feedback?.pick(
       context: model.modelContext(prefix + chosen), keys: pending, entry: entry, rank: rank,
-      pool: pool)
+      pool: pool, action: action)
     chosenKeys += pending.prefix(entry.engineIndex)
     chosen += entry.text
     pending.removeFirst(entry.engineIndex)
@@ -153,18 +156,18 @@ final class CursorEngine: ConversionEngine {
       resetFrame()
       return Effect(text: text)
     }
-    return refresh()
+    return refresh(expanded: frame.expanded)
   }
   func select(_ position: Int) -> Effect {
     frame.items.indices.contains(position)
       ? choose(
-        frame.items[position], rank: frame.page * frame.columns + position + 1, action: "select")
+        frame.items[position], rank: frame.rowStart + position + 1, action: "select")
       : Effect()
   }
   func selectVisible(_ position: Int) -> Effect {
     frame.visible.indices.contains(position)
       ? choose(
-        frame.visible[position], rank: frame.firstRow * frame.columns + position + 1,
+        frame.visible[position], rank: frame.visibleStart + position + 1,
         action: "click") : Effect()
   }
   private let punctuation = [",": "，", ".": "。", "?": "？", "!": "！", ";": "；", ":": "："]
@@ -196,9 +199,9 @@ final class CursorEngine: ConversionEngine {
       let text = chosen + pick.text + pending.dropFirst(pick.engineIndex)
       feedback?.pick(
         context: model.modelContext(prefix + chosen), keys: pending, entry: pick,
-        rank: frame.page * frame.columns + frame.active + 1, pool: pool)
+        rank: frame.rowStart + frame.active + 1, pool: pool, action: "punctuation")
       #if MIXED
-      record(text, action: "punctuation", rank: frame.page * frame.columns + frame.active + 1)
+      record(text, action: "punctuation", rank: frame.rowStart + frame.active + 1)
       #endif
       feedback?.finish(text, action: "punctuation")
       resetFrame()
@@ -225,7 +228,7 @@ final class CursorEngine: ConversionEngine {
       return refresh()
     case " ", "space":
       return choose(
-        frame.items[frame.active], rank: frame.page * frame.columns + frame.active + 1,
+        frame.items[frame.active], rank: frame.rowStart + frame.active + 1,
         action: "space")
     case "tab": return handle("=")
     case "backTab": return handle("-")
@@ -239,11 +242,13 @@ final class CursorEngine: ConversionEngine {
         show(row, column: key == "up" || key == "down" ? frame.active : 0)
       }
     case "left", "right":
-      let idx = frame.page * frame.columns + frame.active + (key == "left" ? -1 : 1)
-      if pool.indices.contains(idx) {
-        show(
-          idx / frame.columns, column: idx % frame.columns,
-          expanded: frame.expanded || idx >= frame.columns)
+      let next = frame.active + (key == "left" ? -1 : 1)
+      if frame.items.indices.contains(next) {
+        show(frame.page, column: next, expanded: frame.expanded)
+      } else if next < 0 && frame.page > 0 {
+        show(frame.page - 1, column: Frame.maxColumns)
+      } else if next >= frame.items.count && frame.hasNext {
+        show(frame.page + 1)
       }
     default:
       if let n = Int(key), (1...frame.items.count).contains(n) { return select(n - 1) }

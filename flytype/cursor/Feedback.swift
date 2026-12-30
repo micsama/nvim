@@ -2,6 +2,10 @@ import Foundation
 
 /// One record per confirmed Chinese conversion. Only the context actually passed to the encoder is included.
 final class FeedbackLog {
+  struct ScoredChoice: Codable {
+    let text: String
+    let score: CandidateScore
+  }
   struct Pick: Codable {
     let left: String
     let keys: String
@@ -9,6 +13,10 @@ final class FeedbackLog {
     let text: String
     let rank: Int
     let top: [String]
+    var action: String?
+    var beforePersonal: [String]?
+    var scores: [ScoredChoice]?
+    var selectedScore: CandidateScore?
   }
   struct Event: Codable {
     let id: UUID
@@ -19,6 +27,7 @@ final class FeedbackLog {
     let picks: [Pick]?
     let edits: Int?
     let action: String
+    var signal: String?
   }
 
   static let live: FeedbackLog? = {
@@ -93,30 +102,32 @@ final class FeedbackLog {
 
 /// Per client. Keep segments only until the whole choice is committed.
 final class FeedbackSession {
-  let log: FeedbackLog
-  private var revision: Int
+  private let log: FeedbackLog?
+  private let personal: PersonalLexicon?
+  private var revision: Int?
+  private var learningRevision: Int?
   private var picks: [FeedbackLog.Pick] = []
   private var edits = 0
-  private var last: (id: UUID, at: TimeInterval)?
+  private var last: (id: UUID?, change: PersonalLexicon.Change?, at: TimeInterval)?
   private var skip = false
-
   private let model: String
-  init(_ log: FeedbackLog, model: String) {
+
+  init(_ log: FeedbackLog?, model: String, personal: PersonalLexicon?) {
     self.model = model
     self.log = log
-    revision = log.revision
+    self.personal = personal
   }
   func reset() {
     picks = []
     edits = 0
     skip = false
     last = nil
-    revision = log.revision
+    revision = log?.revision
+    learningRevision = personal?.revision
   }
   func begin() {
-    if revision != log.revision { reset() }
-    skip = !log.enabled
-    last = nil
+    reset()
+    skip = log?.enabled != true && personal?.enabled != true
   }
   func undoSelections() { picks.removeAll() }
   func erase(composing: Bool) {
@@ -124,41 +135,63 @@ final class FeedbackSession {
       edits += 1
       return
     }
-    if let last, log.enabled, revision == log.revision,
-      ProcessInfo.processInfo.systemUptime - last.at < 2
-    {
-      log.append(
-        FeedbackLog.Event(
-          id: last.id, time: Date(), model: model, picks: nil, edits: nil, action: "backspace"
-        ))
+    if let last, ProcessInfo.processInfo.systemUptime - last.at < 2 {
+      if let change = last.change { personal?.undo(change) }
+      if let id = last.id, let log, log.enabled, revision == log.revision {
+        log.append(
+          FeedbackLog.Event(
+            id: id, time: Date(), model: model, picks: nil, edits: nil, action: "backspace"
+          ))
+      }
     }
     reset()
   }
-  func pick(context: String, keys: String, entry: Entry, rank: Int, pool: [Entry]) {
-    guard !skip, log.enabled, revision == log.revision,
-      entry.text.allSatisfy({ $0.isIdeograph })
-    else {
+  private var recording: Bool { log?.enabled == true && revision == log?.revision }
+  func pick(context: String, keys: String, entry: Entry, rank: Int, pool: [Entry], action: String) {
+    guard !skip, entry.text.allSatisfy({ $0.isIdeograph }) else {
       skip = true
       return
     }
-    let top = pool.prefix(9).map(\.text).filter { $0.allSatisfy { $0.isIdeograph } }
+    let top = recording ? pool.prefix(9).filter { $0.text.allSatisfy { $0.isIdeograph } } : []
+    let scored = top.compactMap { item in
+      item.score.map { FeedbackLog.ScoredChoice(text: item.text, score: $0) }
+    }
+    let baseline = recording ? pool.filter {
+      $0.engineIndex == keys.count && $0.score?.personalOnly == false
+    }.sorted {
+      guard let a = $0.score, let b = $1.score else { return false }
+      return a.precedes(b, personalized: false)
+    }.prefix(3).map(\.text) : []
     picks.append(
       .init(
-        left: context, keys: String(keys.prefix(entry.engineIndex)).lowercased(),
-        query: keys.lowercased(), text: entry.text,
-        rank: rank, top: top))
+        left: recording ? context : "", keys: String(keys.prefix(entry.engineIndex)).lowercased(),
+        query: keys.lowercased(), text: entry.text, rank: rank, top: top.map(\.text),
+        action: action, beforePersonal: baseline, scores: scored, selectedScore: entry.score))
   }
   func finish(_ text: String, action: String) {
-    guard log.enabled, !skip, revision == log.revision, !picks.isEmpty,
-      picks.map(\.text).joined() == text
-    else {
+    guard !skip, !picks.isEmpty, picks.map(\.text).joined() == text else {
       reset()
       return
     }
-    let id = UUID()
-    log.append(
-      FeedbackLog.Event(id: id, time: Date(), model: model, picks: picks, edits: edits, action: action))
+    let selections = picks.filter {
+      $0.action == "select" || $0.action == "click" || $0.rank > 1
+    }
+    // Selecting a reliable prefix does not confirm the automatic suffix.
+    let prefixOnly = !selections.isEmpty && selections.allSatisfy { $0.selectedScore?.boundary != nil }
+    let signal = selections.isEmpty ? "default" : prefixOnly ? "prefix" :
+      picks.count > 1 ? "segmented" : "explicit"
+    var change: PersonalLexicon.Change?
+    if !selections.isEmpty, learningRevision == personal?.revision {
+      let learned = prefixOnly ? selections : picks
+      change = personal?.learn(learned.map(\.text).joined(), keys: learned.map(\.keys).joined(),
+                               choices: selections.count)
+    }
+    let id = recording ? UUID() : nil
+    if let id {
+      log?.append(FeedbackLog.Event(id: id, time: Date(), model: model, picks: picks,
+                                    edits: edits, action: action, signal: signal))
+    }
     reset()
-    last = (id, ProcessInfo.processInfo.systemUptime)
+    last = (id, change, ProcessInfo.processInfo.systemUptime)
   }
 }

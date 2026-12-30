@@ -41,3 +41,6 @@ __pycache__/
 
 # 只留在本机的工作流笔记
 /docs/design/ai-workflow.md
+
+# 其他工作副本升级后，旧输入法目录可能仍有本机语料和构建产物
+/flypy-lab/

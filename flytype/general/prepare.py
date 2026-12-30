@@ -8,6 +8,7 @@ import hashlib
 
 
 root = Path(__file__).resolve().parents[1]
+READ = json.loads((root / "cursor/assets/readings.json").read_text())
 special = {"嗯": "en", "鞥": "eng", "昂": "ang"}
 initial = {"zh": "v", "ch": "i", "sh": "u"}
 final = dict(

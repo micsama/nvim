@@ -5,8 +5,8 @@ import re
 import zipfile
 from collections import Counter
 from general.dataset import ROOT
-from general.prepare import convert
-from general.inbox import reserved, READ
+from general.inbox import reserved
+from general.prepare import READ, convert
 
 DATA = ROOT / "data/corpus"
 SRC = DATA / "sources"
@@ -32,14 +32,18 @@ def sources():
     yield "idiom", 12000, (r["word"] for r in json.loads((SRC/"idiom/idiom-idiom.json").read_text()))
 
 
-def conversation_sources():
+def conversation_sources(books=False):
     with zipfile.ZipFile(SRC/"crosswoz/crosswoz-train.json.zip") as z:
         dialogs = json.loads(z.read(z.namelist()[0]))
     yield "crosswoz", 20000, (m["content"] for d in dialogs.values() for m in d["messages"] if m["role"]=="usr")
     import pyarrow.parquet as pq
     titles = pq.read_table(SRC/"v2ex/v2ex-train-00002.parquet", columns=["title"])["title"]
     yield "v2ex", 30000, titles.to_pylist()
-    yield "github", 100, (json.loads(l)["text"] for l in (SRC/"github/github-titles.jsonl").open())
+    if books:
+        from general.books import sources as course_sources
+        yield from course_sources()
+    else:
+        yield "github", 100, (json.loads(l)["text"] for l in (SRC/"github/github-titles.jsonl").open())
     yield "tieba", 15000, (text for l in (SRC/"tieba/tieba-train.jsonl").open()
         for text in re.findall(r"<\|im_start\|>user\n(.*?)<\|im_end\|>",json.loads(l)["text"],re.S))
     wiki = pq.ParquetFile(SRC/"wiki/wiki-02.parquet")
@@ -96,13 +100,13 @@ def exclusions():
     return blocked, seen
 
 
-def prepare(more=False):
+def prepare(more=False, books=False):
     blocked, seen = exclusions()
     counts = Counter()
     if more:
         seen.update(line.rstrip().split("\t")[2] for line in (DATA/"extra.tsv").open())
     with (DATA/("more.tsv" if more else "extra.tsv")).open("w") as out:
-        for name,limit,items in (conversation_sources() if more else sources()):
+        for name,limit,items in (conversation_sources(books) if more else sources()):
             if not more:
                 items = list(items)
             if name in ("mdn","dulemon","idiom"):
@@ -133,7 +137,7 @@ if __name__ == "__main__":
     if "--mixed-script" in sys.argv:
         preserve_mixed()
     else:
-        prepare("--more" in sys.argv)
+        prepare("--more" in sys.argv or "--books" in sys.argv, "--books" in sys.argv)
 
 
 def transfer(model, cfg):

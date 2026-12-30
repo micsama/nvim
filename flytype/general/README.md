@@ -1,181 +1,215 @@
-# 小鹤语料箱与整句模型
+# 小鹤前文 · 训练与评测
 
-打开 [小鹤语料箱](../小鹤语料箱.app)，粘贴后按 ⌘ Return。也可以把 UTF-8 的 TXT 或 Markdown 放进 [投放文件夹](../private/投放)。窗口打开时会自动整理，关闭期间放入的文件下次启动时一起整理。
+[复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](../results/scale.md)
 
-原文以本地明文保存。训练副本在 private/examples.jsonl，切句后自动注音、转小鹤双拼、去重并排除留出键码，不按关键词删内容。删除原文文件后重新整理，副本也会更新。不会主动读取剪贴板、聊天软件或试打历史。没有安排定时训练。
+以下命令在 `flytype/` 目录运行，先[准备环境](../README.md#准备环境)并激活 `.venv`。构建只生成应用，安装见[小鹤前文](../README.md#安装与更新)。
 
-## 0.2 前文试打
+## 训练与解码
 
-[系统输入源与本机日志说明](../../flypy-lab/README.md)。语料箱与真实反馈日志相互独立。Git 中只带代码、模型、必要资源和公开测试结果，大型语料快照留在本机。
+### 前文与待转换按键
 
-[小鹤前文试打](../../flypy-lab/build/小鹤前文试打.app) 直接用 cursor-v2 生成候选。它从 social-v1 权重开始训练，增加已上屏汉字和末尾半个音节两类输入。运行时只加载这一份模型，1,547,257 个参数，FP16 safetensors 约 3.1 MB，Accelerate 用的 FP32 文件约 6.2 MB。
+光标左边的「今天」和在 `jbtmwom` 中已经选好的「今天」用同样的方式输入模型。前者直接读光标前的字，后者来自本次组字。两者可以拼接，推理时保留末尾最多八个连续的已知汉字。余下的 `wom` 才需要转换。尚未选定任何字时，`jbtmwom` 整串都要解码。
 
-先按原句划分训练和评测，再在每轮训练时随机选光标和停键位置。例句「我们明天再去吧」可变成前文「我们明天」、按键 `zdqu`、答案「再去」。也可以停在 `zdq`，仍以「再去」为答案。前文只作输入，后面的「吧」不可见。对末尾半音节，训练和解码都允许所有首键相同的字。20% 的样本保留整句，其他样本随机切窗，其中一半去掉末键。训练使用原有 331,167 条公开中文样本，按抽样次数计，未读取个人投放内容。
+1. **主模型 `cursor-balanced`** 使用宽度 256 的卷积网络和四层双向 Transformer，共 7,781,090 个参数。输入是固定汉字和待转换音节，输出是每个待选位置上各个字的分数。训练先划分原句，再在每轮随机选择左右边界。20% 保留整句，其余窗口一半去掉末键。前文只参与编码，损失只计算待转换位置，右侧未输入的字不可见。
+2. **联合解码器 `lattice-half`** 冻结主模型，用一阶 CRF 学习相邻字的搭配。每个音节最多保留 8 个候选读音，相邻位置的隐藏状态控制 32 维转移分数。逐字分与转移分相加，用 Viterbi 搜索整句。每个末读音保留三条路径，最后按文字去重。单字直接使用逐字分。
+3. **有前文时** 分别用带前文和空前文的输入计算逐字分与门控所需的隐藏状态，再按 75% 和 25% 混合。无前文时只算一次。前文相同、剩余按键相同时，光标前文与分段选字的结果应相同。
 
-[训练记录](../results/cursor-training.json) · [片段与整句评测](../results/cursor-eval.json) · [原生回放](../../flypy-lab/results/cursor-native.txt)
+### 同码多解
 
-评测从 3,128 条完整测试句各抽一个有前文的片段，固定种子 72。complete 和 partial 对同一片段分别保留、去掉末键。empty 没有前文，other 在相同长度分组内逆序配对前文，left_keys 用前文对应的双拼，left 用原字。unseen 排除训练中出现过相同「末尾至多八字前文＋答案」的片段。full 另测空前文原句，不能跟较短片段的首选率直接比较。评测的 top9 是正确答案出现在模型前九个整句候选中的次数，0.2.2 对短词会展示最多 12 个整词，较长句展示前三个，其余位置留给单字和原文。
+半码增强从训练集抽取 10 万个至少两个音节的片段，每个生成全码和末字只保留首键的半码，共 20 万条。**全码和半码分别汇总答案**。例如 `wom` 可以对应多个完整写法，两种输入的首选可以不同。
 
-| 片段首选完全正确 | 无前文 | 前文转双拼 | 前文原字 |
-|---|---:|---:|---:|
-| 完整键码 | 51.50% | 68.96% | 70.52% |
-| 最后少一键 | 22.47% | 40.86% | 43.29% |
+每条训练输入保留原始答案和同码的常见写法，合计最多八条。只计入候选图中能完整走通的答案，避免把不同答案中的字任意拼接。损失中 75% 奖励这些答案的总概率，25% 按 `log(1 + 出现次数)` 归一化后的分布计算交叉熵。这组系数与推理时的前文混合互相独立。
 
-从头打原句的首选完全正确率为 47.70%。[窗口按键测试](../../flypy-lab/results/cursor-smoke.txt)记录连续合成按键从调用 keyDown 到返回的耗时，不含屏幕显示等待。整句排序实验使用开发集，独立于应用权重，见[训练目标对照](../results/cursor-objective.json)。
+当前主模型训练使用固定汉字前文，`lattice-half` 的多答案续训使用从句首开始的片段。让联合解码器也带固定汉字续训的是独立对照版 `lattice-prefix`，与候选窗提供的可选前缀是两件事。
 
-在 flytype 目录复现，需已有公开语料快照和 social-v1。
+### 整词和个人加分
+
+对当前还没选定的按键，合并模型生成的候选、公开词句和个人词库。词库可以补进搜索漏掉的整词，引擎会用同一套逐字分和转移分补算原分。分数随候选传到选择和日志环节，见 [Model.swift](../cursor/Model.swift) 和 [PersonalLexicon.swift](../cursor/PersonalLexicon.swift)。
+
+| 字段 | 多字候选的计算方式 |
+|---|---|
+| `raw` | 模型对整条路径的原分，超出模型字表时缺省 |
+| `base` | `d / sqrt(1 + (d/s)^2)`。`d` 是相对最高原分的差，参照项排除仅由个人词库补入的候选。空前文 `s=2.4`，有前文 `s=4.5`。原分缺省取 `-s` |
+| `phrase` | 公开词表中的统计权重乘以全码 2.8 或半码 2.3 |
+| `personal` | 每次上屏按主动选词次数增加 1–3 点强度，上限 12，每 45 天减半。加分为 `min(3.2, 1.05 × log2(1 + 强度))`。半码取同码加分的 75% 和匹配全码加分的 55% 中的最大值 |
+| `final` | `base + phrase + personal`。同分时优先原分高的候选 |
+
+以上分数用于排序，没有概率含义。原始字母和图标没有中文模型分。训练和离线回放均不加载用户的个人词库。
+
+### 置信度与部分解码
+
+对整句首选的每个前缀，用后向动态规划累加候选图中所有共享这个开头的路径概率。末字半码时，同一汉字的多个读音合并计算。概率只在保留的候选图中归一化，尚未用真实输入校准。
+
+从两个字开始，取首个概率达到 95%、再多一字下降至少 20 个百分点的位置。例如前文「这些」后输入 `dsxihcwuhjyi`，「东西」约为 99.3%，「东西毫」约为 54.3%。因此整句之后可以单选「东西」。阈值是当前的展示规则，并未额外训练断句模型。
+
+前缀的 `raw` 只覆盖已消费部分，展示分为整句首选的 `final + ln(mass)`，不会超过整句首选。`score.boundary.mass` 和 `next` 记录断点两侧的概率。选定后只消耗对应按键，剩下的部分用新的前文重新解码。
+
+## 教材版与半码增强
+
+同名训练目录会被重新写入。复现旧实验时另用工作目录，避免混用两版 `more.tsv`、`balanced.tsv` 和同名权重。
+
+### 迁移与训练
+
+有教材版快照时，在旧机打包，单独传到新机，再在新机恢复。两端用相同的 [training-books.sha256](../data/training-books.sha256)。恢复前会检查摘要，遇到已有文件且内容不同会停止。
 
 ```sh
-.venv/bin/python -m general.check_windows
-.venv/bin/python -m general.train --cursor
-.venv/bin/python -m general.eval_cursor
-.venv/bin/python -m general.objective
-bash ../flypy-lab/build-cursor.sh --check
+# 旧机
+python -m general.transfer_data pack private/books.zip --books
+# 新机
+python -m general.transfer_data restore private/books.zip --books
 ```
 
-## 语料
+这份包只含 8 个已处理的训练和评测文件。可跳过下面的原始语料准备以及 `general.balanced`，直接训练。要构建当前版还需[准备词表和许可](#整词统计对照)。包不含权重、词表或个人词库。只有显式加 `--feedback` 才会处理选词和混输日志，压缩包未加密，恢复的日志在 `private/feedback/`。
 
-- [LCCC-base](https://huggingface.co/datasets/thu-coai/lccc) 来自 Huang 等人的[微博对话项目](https://github.com/thu-coai/CDial-GPT)。本次用训练首分片开头的 132,000 组对话，提取 242,437 条纯中文训练片段。中英数字混输另存 16,119 条，尚未用于这个全码模型。保留对话编号和轮次。验证和测试取官方分别留出的回复各 1,500 条，按键码去重。是历史清洗数据，不代表实时网络用语。原始样本保存在 data/corpus/lccc，训练分片使用版本 81d998c10513b24cd560be3448d693e80d753fdc 的 base/lccc-train-00000-of-00002.parquet 前 16 MiB 和尾部 2 MiB 的元数据，只读取完整行组。见[分组与摘要](../results/social-data.json)。
-- [Tatoeba 普通话例句](https://tatoeba.org/zh-cn/downloads)，[作者](contributors.txt)，CC BY 2.0 FR。转简体、切句、转码，保留 77,789 条训练例句。MDN contributors 中文 JavaScript 文档提取 3,647 个训练片段，每轮采样三次，[出处](../data/sources.tsv)，CC BY-SA 2.5。对照模型 context-v1 只用这两类。两次训练数据量和字表也不同，改善不能全部归因于文体。
+### 从原始语料准备
 
-## 本地开发
-
-在 flytype 目录运行。先运行 `bash ../flypy-lab/build-cursor.sh` 生成应用图标。语料箱整理和训练需要本地快照（data/corpus/tatoeba/aligned.tsv 和 data/corpus/lccc/social.tsv），缺失时会停止整理以保护留出集，重新整理微博分片需要 pyarrow 23.0.1。语料箱使用同目录的虚拟环境。公开模型和个人模型分开保存在 checkpoints 和 private，个人训练只使用纯中文片段，不会自动替换应用内的模型。
+没有快照时使用下面的流程。下载来源见[清单](../data/downloads.tsv)。文件摘要不匹配时先核对来源版本。自动注音仍可能错读多音字。
 
 ```sh
-bash general/build-inbox.sh
-.venv/bin/python -m general.check_inbox
-.venv/bin/python -m general.inbox
-# 显式训练个人版
-.venv/bin/python -m general.train --personal
-# 从已有快照复现公开模型
-.venv/bin/python -m general.train --social
-.venv/bin/python -m general.train --cursor
-.venv/bin/python -m general.eval_cursor
-.venv/bin/python -m general.export --cursor
+python -m general.corpus
+python -m general.corpus THUOCL jieba crosswoz v2ex wiki dulemon xhs-comments xhs-notes poetry tieba idiom
+python -m general.books
+python -m general.rednote
+python -m general.expand
+python -m general.expand --books
+python -m general.poetry
 ```
 
-## 两阶段扩容实验
+`general.expand --books` 在 `more.tsv` 中用[四本教材](../data/books.tsv)替代旧版 GitHub 标题。去掉代码、重复文本与预留键串，保留 2–24 字片段，每本最多 2 万条。当前训练集收录《Hello 算法》9,957 条、《rCore 操作系统教程》20,000 条、《Go Web 编程》8,456 条、《动手学深度学习》20,000 条，共 58,413 条。后文的扩容实验另行处理长段落和条数上限。
 
-在 flytype 目录用已有的原始语料和 extra.tsv、more.tsv、tech/train.jsonl 运行。
-
-```sh
-.venv/bin/python -m general.poetry
-.venv/bin/python -m general.train --experiment staged
-for stage in pretrain posttrain; do
-  .venv/bin/python -m general.regression "$PWD/private/cursor-staged/$stage"
-done
-```
-
-general.poetry 读取本机固定版本的 chinese-poetry 压缩包，遍历全唐诗、宋诗和宋词，使用 macOS Foundation 转简体。逐条保留可编码的 2 至 24 字诗句、作者和题名，按文本去重，记录首次出现的文件与作品序号。自动注音仍可能错读多音字。保留原始压缩包以便重新处理。
-
-staged 从 cursor-v2 按标签迁移到 256 宽模型。先训练一轮完整扩充集合，再降低学习率，用过滤短句、连续重复字和部分推广语的现代对话、技术资料、成语和诗词词条训练两轮。主训练集沿用原有 MDN 重复采样，条数按训练行统计。后训练集按来源和规则筛选，未逐句人工确认。两阶段均用开发集选权重，保存在 private/cursor-staged 下。个人日志仅用于本机回放。
-
-## 独立混输试打
-
-先准备 cursor-expanded、下节两个 global 模型和各来源快照，再从 flytype 运行以下命令。
+### 训练主模型和联合解码器
 
 ```sh
-.venv/bin/python -m general.expand --mixed-script
-.venv/bin/python -m general.mixed
-.venv/bin/python -m general.script_model --architecture attention
-.venv/bin/python -m general.script_model --architecture technical
-.venv/bin/python -m general.decode_mixed --architecture technical --split test woysGitHub woys16ms
-bash ../flypy-lab/build-mixed.sh
-open ../flypy-lab/build/小鹤混输试打.app
-```
-
-切到 ABC 后在窗口中按键。组字时按 1–9 选择候选，按住 Option 加数字输入版本号中的数字，空格上屏。未组字时普通数字直接交给编辑器。英文大小写按键保留，英文、完整音节和末尾半音节按模型打分选路径，全小写混输也可排首位。版本号中的句点和连字符可接在数字后面。混输试打不注册系统输入源。窗口顶部可在组字时切换当前版、小型版和大型版，保留已有按键。三者共用 technical 混输模型。
-
-窗口中的日志开关控制本机明文文件 `~/Library/Application Support/FlypyLab/Feedback/comparison.jsonl`。仅在选词、空格或标点确认时保存按键、最多八字上文、三个模型在同一完整键串下的前三候选、模型切换顺序、最后一次选择的排名与上屏文字。取消和回车原文不记录，关闭记录后不会补写之前的内容。选过前缀时，整串候选与末段排名含义不同。可用 `.venv/bin/python -m general.comparison` 查看分歧统计。空格接受不当作正确答案。
-
-独立边界模型给每个键预测汉字首键、汉字尾键或原样复制。按有效双拼组合解码后，中文段用选中的主模型分别预测。测试集按 LCCC 原划分，键串去重。离线评测统计边界和混合路径整句命中。输入保留英文原始大小写，合成数据覆盖版本号的句点和连字符，测试结果不代表真实连续打字准确率。
-
-训练与回放可用 --architecture 选择模型。conv 为卷积对照，attention 为卷积加全局自注意力，transformer 为三层双向编码器。独立试打窗口使用 technical，从 attention 继续训练，加入通用版本号和单位的合成样本。训练时随机截去最后一个中文音节的尾键，让半音节与原样复制通过模型分数竞争。评测时 false_partial 统计中文测试句去掉尾键后被识别出英文的句数。
-
-## 中文主模型的全局上下文实验
-
-从同一个 cursor-wide 初始化，在 256 宽卷积表示上增加残差分支。分支由输入投影、四层双向 Transformer 编码器和输出投影组成。global-small 的分支宽度为 256，global-large 为 512。两版每头 64 维，前馈层宽度为分支宽度的三倍。主模型继续训练一轮，沿用 wide 的数据、键码表和字表。支持离线回放及独立试打窗口。
-
-```sh
-.venv/bin/python -m general.train --experiment global-large
-.venv/bin/python -m general.train --experiment global-small
-.venv/bin/python -m general.staged_eval private/cursor-{wide,global-small,global-large}
-```
-
-最后一条命令依赖本机已冻结的个人复核样本。个人样本不用于训练。比较大小应使用两个 global 版本，wide 未额外训练这一轮，不能单独据此归因架构差异。
-
-### 小型 Transformer 混合续训
-
-在生成 extra.tsv、more.tsv、tech/train.jsonl、poetry.tsv 和 cursor-global-small 后运行
-
-```sh
-.venv/bin/python -m general.balanced
-.venv/bin/python -m general.train --experiment balanced
-.venv/bin/python -m general.staged_eval private/cursor-balanced
-```
-
-固定小型模型的字表和结构。原有 595254 条训练记录每轮混入 V2EX 标题及正文 16 万、MDN 技术片段 9 万和诗词 10 万。新增文本按来源记录，按文本去重，排除预留的双拼码。续训三轮，学习率依次为 8e-5、5e-5、2.5e-5，按开发集损失保存最佳权重。个人回放仅用于评测。staged_eval 的 seen-poetry 取自整个诗词库，仅部分进入本实验，不能视为全部见过或独立测试。
-
-### Transformer 与整句联合解码
-
-运行 `.venv/bin/python -m general.lattice`，再运行 `.venv/bin/python -m general.lattice --test`。默认冻结 cursor-balanced，传入 `--base wide` 可对照卷积模型。两个实验使用各自编码器的原训练集，评价解码收益时只比较同一编码器前后。
-
-每个音节取 8 个字，句子得分为 Transformer 逐字分数之和加上每对相邻字的左右向量内积。训练时保证正确字在候选内，在候选图上用前向算法计算条件负对数似然。推理时用 Viterbi 搜索最高分路径。加 `--gated` 从静态转移继续训练。相邻 Transformer 隐藏状态预测 32 维门控向量，逐维调节左右向量乘积。3128 条公开整句首选从 1461 提升到 1572（静态）和 1598（动态）。动态版原生首选与 Python 一致。
-
-## 迁移与训练
-
-在 flytype 目录运行。旧机使用 `.venv/bin/python -m general.transfer_data pack private/transfer.zip --feedback`，将生成的文件单独安全传到新 Mac。压缩包未加密，包含输入内容，勿上传仓库。省略 --feedback 可仅迁移训练数据。两台机器需使用相同版本的 data/training.sha256。
-
-```sh
-set -e
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m general.transfer_data restore private/transfer.zip --feedback
-for model in wide global-small balanced global-large balanced-large; do
-  python -m general.train --experiment "$model"
-done
+python -m general.check_windows
+python -m general.train --experiment wide
+python -m general.train --experiment global-small
+# 恢复教材版快照后已有 balanced.tsv，跳过下一条
+python -m general.balanced
+(cd data/corpus && shasum -a 256 -c ../training-books.sha256)
+python -m general.train --experiment balanced
 python -m general.lattice
 python -m general.lattice --gated
-python -m general.script_model --architecture attention
-python -m general.script_model --architecture technical
+python -m general.lattice --adapt half
 ```
 
-以上从仓库已有的 cursor-v2 初始化，重新训练。balanced-large 从 global-large 追加三轮。压缩包只含主模型及混输训练所需的处理后数据、划分和可选日志，不含模型、优化器、原始语料、人工评审衍生文件。日志恢复到 private/feedback，使用 `FLY_FEEDBACK=private/feedback python -m general.comparison` 可查看试打统计。训练不读该目录。
+`wide` 从仓库中的 `cursor-v2` 按字码映射迁移。`global-small` 增加全局上下文，`balanced` 混入 V2EX、MDN 和诗文后续训三轮，每轮 1,003,662 条，按开发集损失选权重。解码器依次训练静态转移、动态门控和半码增强，最后一步续训两轮。
 
-### 社区语料与联合解码对照
+### 整词统计对照
 
-先训练 balanced 和 lattice-gated。准备 data/downloads.tsv 中的 bili-lyi、rednote-pairs、tieba-posts 和 weibo-posts 源文件，以及 general.expand.exclusions 使用的预留集。执行以下命令生成本机实验数据。如果已有 community.tsv，直接从校验步骤开始。
+当前应用只需 `cursor-balanced`、`lattice-half`、`phrase-prior.tsv` 和许可文件。已有[最小文件集](../README.md#在另一台-mac-复用当前模型)时直接构建，无需重新训练扩容模型。
+
+- **从原始语料开始**，完成上面的主模型训练后运行 `python -m general.scale`，生成 `private/scale-data/phrases.tsv` 等分块。此步骤依赖 `poetry.tsv`、诗文压缩包、词典、`rednote-sample.jsonl` 和 `tech/` 留出集。
+- **从教材快照恢复**，可以另外复制对应的 `private/scale-data/phrases.tsv` 和三份许可文件。用 `python -m general.phrase_counts` 生成词表。若直接复用已生成的 `phrase-prior.tsv`，构建时可跳过提取和计数。
 
 ```sh
-python -m general.recent
-python -m general.community
-(cd data/corpus && shasum -a 256 -c ../community.sha256)
-for variant in control community second refine; do
-  python -m general.lattice --adapt "$variant"
-done
-for variant in adapt-control adapt-community; do
-  python -m general.train --experiment "$variant"
-done
-python -m general.check_lattice
-python -m general.joint_rank
-python -m general.joint_eval gated control community second refine
-python -m general.joint_eval gated --fuse balanced-large
-for mode in encoder average fuse; do
-  for variant in adapt-control adapt-community; do
-    python -m general.joint_eval gated "--$mode" "$variant"
-  done
-done
+# 已有 phrases.tsv 时生成统计表
+python -m general.phrase_counts
+bash build-cursor.sh --phrases --check
 ```
 
-community.tsv 存放来源、文体和原行位置，以及双拼码与中文片段。每源最多 4 万条，去掉重复文本、预留码、疑似推广和当前字表外的样本。混输片段仍保留在 comment-review.jsonl 中。B 站只有一个 UP 主，来源合并过原始划分且许可未标明。这里只做本机探索，不将数据和权重发布到 Git。基础迁移包独立于这组实验，迁移实验时另带 community.tsv 并核对 data/community.sha256。
+54,026 条精选记录中，三字及以上的成语、题名、名句和诗文按全码和末字半码分别统计，导出 104,304 个键串。每个收录答案有一次初始计数，再计入日常语料中的出现次数。其他同码写法合并计数，只影响权重。按 `log(1 + 次数)` 归一化，仅导出收录的词句和分值。个人反馈不进入统计表。
 
-每组续训两轮，使用 194166 行。control 从原训练集无放回抽样，其他组保留相同的前 97083 行，后半换成社区数据。控制的是行数，各来源长度不同，实际字数略有差异。编码器从 cursor-balanced 起步，按开发集损失选轮次。解码器冻结此编码器，从 lattice-gated 起步，按开发集整句首选数选轮次。
+## 公开回放
 
-- community 保留动态一阶 CRF。second 新增间隔一个字的低秩关联，用连续两个字作状态求精确最优路径。
-- refine 用相邻位置候选的概率分布传递两轮消息，以逐字交叉熵训练。second 和 refine 仅在离线实验中使用。
-- --fuse 对两个编码器的逐字分数取均值，门控仍读取原小模型的隐藏状态。--encoder 切换到另一编码器并复用冻结的门控参数。--average 在两个同结构模型之间逐参数取均值，只需一次前向计算。
-- joint_eval 默认只打印合计。单模型加 --replay 可生成三组公开输入供 CursorCheck 使用。个人复核与弱标签来自本机，缺少时省略。弱标签只衡量原输出保留率。
+先用 `--phrases --check` 构建，再按需运行。下列对照依赖公开测试输入，`scale_eval` 还需要 `private/scale-data/phrases.tsv`。公开测试从 3,128 条原句各取一段带前文的片段，种子为 72，同时测试该片段去掉末键的情况。
 
-[社区语料、解码与模型大小的实验结果](../results/community.md)
+```sh
+resources=build/FlyCursor.app/Contents/Resources
+python -m general.check_lattice
+python -m general.check_prefix "$resources"
+python -m general.scale_eval "$resources"
+```
+
+`check_lattice` 用穷举核对小规模路径搜索。`check_prefix` 独立计算前缀概率，并在去掉词库影响后比较有无联合转移的得失。`scale_eval` 按同组、同前文、同键串合并可接受答案，分别报告日常留出集和已收录词句的首选、前三命中。切勿把收录词句的记忆率当作日常输入准确率。
+
+### 检查分数和展示顺序
+
+每行输入前文、制表符和按键。空前文也要保留制表符。`--scores` 返回带分数的候选和可选前缀，`--decode` 看完整答案的前三项，`--predict` 模拟逐键输入看首行实际可见的前三项。
+
+```sh
+resources=build/FlyCursor.app/Contents/Resources
+printf '这些\tdsxihcwuhjyi\n' | build/CursorCheck "$resources" --scores
+printf '\tyiuiernn\n' | build/CursorCheck "$resources" --decode
+printf '今天\twom\n' | build/CursorCheck "$resources" --predict
+```
+
+以下命令单独导出无词表版，用来核对两版的权重、码表和加入词表后的 Swift / Python 排序。不会覆盖已构建的输入法。
+
+```sh
+resources=build/FlyCursor.app/Contents/Resources
+half=$(mktemp -d build/half.XXXXXX)
+python general/export.py --cursor --checkpoint private/cursor-balanced --lattice private/lattice-half --out "$half"
+cp cursor/assets/readings.json "$half/"
+python -m general.check_phrases "$half" "$resources"
+```
+
+## 本机输入回放
+
+单条复现、双拼转全拼、查看主动改选或留下待查笔记，用[错例排查工具](../BADCASE.md)。以下命令用于批量比较。
+
+```sh
+python -m general.feedback
+python -m general.typing_test --resources build/FlyCursor.app/Contents/Resources
+```
+
+第一条只读统计。第二条按事件 ID 整理本机 `ime.jsonl`，在 `private/typing-test/` 生成明文回放文件。省略 `--resources` 只整理记录。回放不写输入法日志。第二条可用 `FLY_FEEDBACK=private/feedback` 指向单独恢复的日志目录。
+
+### 区分打字习惯的变化
+
+当用户开始认真选词时，在本机 `private/typing-test/since.txt` 记录一次带时区的 ISO 8601 分界时间。回放按上屏时间、版本和模型分组，分界时刻起的主动选词另分全码和末字半码，统计最终选择有多少未进入原候选前三。这个分界只影响统计，保留全部历史记录和标注。
+
+排除紧接退格的记录后，每次组字最多计一次前缀提供和一次前缀选取。即使后面又主动选了其他字，也能从各段分数识别前缀。日志只覆盖上屏时留下的选词步骤，无法据此还原每次翻页或中途取消的输入。
+
+| 记录 | 怎么理解 |
+|---|---|
+| `observations.jsonl` | 每次中文上屏的观测。`default` 是默认接受，`prefix` 表示主动选择仅涉及前缀，紧接退格的事件归为 `deleted` |
+| `active.jsonl` | 保留 2–12 字且字数与键串一致的主动整词选择 `explicit` 和主动分段选择 `segmented`。排除默认接受、仅选前缀、紧接退格和缺少选择信号的旧记录 |
+| `annotations.jsonl` | 独立维护的人工标注，每行含 `id`、`target` 和 `status`。重复回放保留原标注 |
+| `confirmed`、`reviewed`、`suggested`、`conflict` 各组 | 分别为用户明确纠正、按上下文复核、有歧义的建议和同一输入的冲突标注。只有前两组分别统计命中 |
+
+`query` 为首段选择时的完整按键，`keys` 是各段最终消耗的按键拼接。两者相同时才适合比较原始展示与回放。`beforePersonal` 是去掉个人加分和个人独有词后的整词前三，`shown` 取日志中的前三个中文候选，可能含前缀或单字，也可能跨行。两者差异还会受到候选位置影响。
+
+原日志的 `picks` 保留各段的前文、按键、选择方式、排名、前九个位置中有分数的中文候选和所选项分数。主动改选受候选展示影响，默认空格也可能只是一路上屏，两者都不会被自动标成正确答案。
+
+### 在同一批输入上比较模型
+
+将旧模型导出到独立目录，两个模型使用相同的前文、按键和当前候选窗布局，均关闭个人加分。`paired top1` 和 `paired top3` 分别统计首选与首行前三的原文命中，`gained` 和 `lost` 分开列出改善与退步。只对去重后的明确纠正和复核样本计分，分组输出。两批样本均经过筛选，不能推算日常准确率。
+
+```sh
+base=build/baseline-v2
+python general/export.py --cursor --out "$base"
+cp cursor/assets/readings.json "$base/"
+resources=build/FlyCursor.app/Contents/Resources
+python -m general.typing_test --resources "$resources" --baseline "$base"
+```
+
+## 全量扩容与动态滑窗
+
+这是保留的实验路线。与当前应用的[对照结果](../results/scale.md)显示，扩容后成语和诗文记忆改善，日常输入退步。实验固定字表与 `lattice-prefix`，只更新主模型。需要原始语料、教材章节和上文的教材版训练产物。
+
+```sh
+python -m general.lattice --adapt prefix
+python -m general.scale
+python -m general.scale --books
+(cd private/scale-data && shasum -a 256 -c ../../data/training-scale.sha256)
+python -m general.train --experiment scale
+python -m general.train --experiment library
+python -m general.train --experiment library-control
+```
+
+- `prefix` 让全码与半码共享切分位置，固定前文不计损失，至少保留两个待选音节。按固定汉字和剩余按键汇总答案。
+- `scale` 第一阶段遍历 4,185,862 行，保留整句，20% 去掉末键。第二阶段遍历主训练集和精选词句，每轮重新取窗。25% 保留整句，55% 偏向 2–4 字，20% 在所有可用长度中选择。句中开始时一半机会携带最多八字前文，40% 省略末键。每条精选词句另保留全码和半码整句各一条。
+- `library` 在扩容后追加三轮训练。每轮使用 69,252 条教材片段、77,789 条 Tatoeba 例句和 54,026 条精选词句的全码与半码配对。`library-control` 直接从 `cursor-balanced` 开始相同补练，用于分离前期扩容的影响。
+
+在 `bash build-cursor.sh --phrases --check` 中替换模型参数即可构建对照。每次构建共用同一应用路径，回放后重新选择要安装的模型。
+
+| 构建参数 | 主模型 | 解码器与词表 |
+|---|---|---|
+| `--phrases` | balanced | half + 成语诗文，当前使用 |
+| `--gated-half` | balanced | half，无公开词表 |
+| `--gated` | balanced | gated，半码续训前 |
+| `--gated-prefix` | balanced | prefix，固定前文续训 |
+| `--scale` / `--library` | scale / library | prefix，扩容与补练对照 |
+| 省略模型参数 | cursor-v2 | 仓库基线，无联合解码器 |
+
+早期的混输、社区语料和大模型比较使用另一版数据，其[记录与复现命令](../results/community.md)单独保留。

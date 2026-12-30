@@ -6,12 +6,12 @@ from collections import Counter
 import numpy as np
 
 from general.eval import Predictor, ROOT
-from general.lattice import decode, decode_refined
+from general.lattice import blend_context, decode, decode_refined
 from general.staged_eval import cases
 
 
 def load_decoder(name, base):
-    folder = ROOT / "private" / ("lattice-" + name)
+    folder = ROOT / "private" / ("lattice-" + ("half" if name == "phrases" else name))
     cfg = json.loads((folder / "config.json").read_text())
     assert cfg["base"] == base.name
     with np.load(folder / "edges.npz") as data:
@@ -26,6 +26,10 @@ def compare(names, fuse, replay=False, encoder=None, average=None):
         original = json.loads((base/"config.json").read_text())
         assert all(model.cfg[key] == original[key] for key in ("width", "table"))
     decoders = {name: load_decoder(name, base) for name in names}
+    if "phrases" in names:
+        from general.phrase_counts import bonuses, load
+        from general.lattice import ranked
+        prior = load()
     if fuse:
         other = Predictor(ROOT / "private" / ("cursor-" + fuse))
         assert model.cfg["table"] == other.cfg["table"]
@@ -47,9 +51,14 @@ def compare(names, fuse, replay=False, encoder=None, average=None):
             raw = [(c, (a+b)*.5) for (c,a), (_,b) in zip(raw, other.scores(keys,left), strict=True)]
         top = "".join(c[v.argmax()] for c, v in raw)
         counts["encoder"] += top == target
-        scores = [(c,v,model.code[keys[2*i:2*i+2]][2].start) for i,(c,v) in enumerate(raw)]
         for name, (decoder, factors) in decoders.items():
-            pred = decoder(scores, factors, states)
+            values, h = blend_context(model, keys, left, raw, states) if name in ("half", "prefix", "phrases") else (raw, states)
+            scores = [(c,v,model.code[keys[2*i:2*i+2]][2].start) for i,(c,v) in enumerate(values)]
+            if name == "phrases" and keys in prior:
+                pred = ranked(scores, factors, h, 3, phrases=bonuses(prior, keys),
+                              contextual=left[-1:] in model.context)[0]
+            else:
+                pred = decoder(scores, factors, h)
             counts[name] += pred == target
             if replay:
                 print(group, left, keys, pred, target, sep="\t")
@@ -60,7 +69,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="+")
     modes = parser.add_mutually_exclusive_group()
-    alternatives = ["balanced-large", "adapt-community", "adapt-control"]
+    alternatives = ["scale", "library", "library-control", "balanced-large", "adapt-community", "adapt-control"]
     modes.add_argument("--fuse", choices=alternatives)
     modes.add_argument("--encoder", choices=alternatives)
     modes.add_argument("--average", choices=["adapt-community", "adapt-control"])

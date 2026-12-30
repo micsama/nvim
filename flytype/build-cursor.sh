@@ -2,27 +2,55 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-checkpoint=$(cd "${CHECKPOINT:-../flytype/checkpoints/cursor-v2}" && pwd)
-python3 ../flytype/general/export.py --cursor --checkpoint "$checkpoint"
+decoder=""
+checkpoint=private/cursor-balanced
+eval_args=(--replay)
+case "${1:-}" in
+  --gated) decoder=gated; shift ;;
+  --gated-half) decoder=half; shift ;;
+  --phrases) decoder=phrases; shift ;;
+  --gated-prefix) decoder=prefix; shift ;;
+  --scale) decoder=prefix; checkpoint=private/cursor-scale; eval_args+=(--encoder scale); shift ;;
+  --library) decoder=prefix; checkpoint=private/cursor-library; eval_args+=(--encoder library); shift ;;
+esac
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" ) ]]; then
+  echo "Usage: bash build-cursor.sh [--gated|--gated-half|--gated-prefix|--phrases|--scale|--library] [--check]" >&2
+  exit 2
+fi
 cp cursor/assets/{readings.json,pypinyin-LICENSE} build/
 xcrun clang -fobjc-arc -O2 -Wall app/Register.m -framework Carbon -framework Cocoa -o build/Register
 cp app/安装小鹤.command build/
 stage=$(mktemp -d "$PWD/build/.cursor.XXXXXX")
 out="$stage/小鹤前文试打.app/Contents"
 mkdir -p "$out"/{MacOS,Resources/Licenses}
-cp build/readings.json models/cursor/syllables.{json,bin} "$out/Resources/"
-cp build/pypinyin-LICENSE cursor/assets/{LCCC-LICENSE,dict-LICENSE} ../flytype/data/sources.tsv ../flytype/general/contributors.txt app/NOTICE.txt "$out/Resources/Licenses/"
+if [[ -n "$decoder" ]]; then
+  lattice_args=(--lattice "private/lattice-$decoder")
+  if [[ "$decoder" == phrases ]]; then
+    lattice_args=(--lattice private/lattice-half --phrases)
+    for source in THUOCL idiom poetry; do
+      cp "data/corpus/sources/$source/$source-LICENSE" "$out/Resources/Licenses/"
+    done
+  fi
+  .venv/bin/python general/export.py --cursor --checkpoint "$checkpoint" \
+    "${lattice_args[@]}" --out "$out/Resources"
+  cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
+else
+  checkpoint=$(cd "${CHECKPOINT:-checkpoints/cursor-v2}" && pwd)
+  python3 general/export.py --cursor --checkpoint "$checkpoint" --out "$out/Resources"
+fi
+cp build/readings.json "$out/Resources/"
+cp build/pypinyin-LICENSE cursor/assets/{LCCC-LICENSE,dict-LICENSE} data/sources.tsv general/contributors.txt app/NOTICE.txt "$out/Resources/Licenses/"
 python3 - "$out" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.CursorTrial',
-    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='6',
-    CFBundleShortVersionString='0.2.6',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
+    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='11',
+    CFBundleShortVersionString='0.2.11',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
-flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
+flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Cursor.o
-common=(cursor/{Model,CursorEngine,Feedback,Timing}.swift app/{Composition,Event,Symbols}.swift build/Cursor.o)
+common=(cursor/{Model,CursorEngine,Feedback,PersonalLexicon,Timing}.swift app/{Composition,Event,Symbols}.swift build/Cursor.o)
 xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
@@ -36,7 +64,7 @@ pl = plistlib.loads(Path('app/Info.plist').read_bytes())
 identifier = "local.inputmethod.Xiaohe"
 pl.update(CFBundleExecutable="FlyCursor", CFBundleIdentifier=identifier, TISInputSourceID=identifier,
           TICapsLockLanguageSwitchCapable=True,
-          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="6",CFBundleShortVersionString="0.2.6",
+          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="11",CFBundleShortVersionString="0.2.11",
           CFBundleName="小鹤",CFBundleDisplayName="小鹤")
 # Register one selectable Chinese mode. macOS owns the Latin input source.
 mode = identifier + ".Shuangpin"
@@ -55,7 +83,7 @@ for language in ("zh-Hans", "en"):
     loc.mkdir()
     (loc/"InfoPlist.strings").write_text(f'"{mode}" = "小鹤前文";\n', encoding="utf-8")
 PY
-xcrun swiftc -O -parse-as-library -module-cache-path "${TMPDIR:-/tmp}/flypy-lab-swift-cache" app/Icon.swift -o build/CursorIcon
+xcrun swiftc -O -parse-as-library -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" app/Icon.swift -o build/CursorIcon
 build/CursorIcon "$server/Resources/FlypyLab.tiff"
 xcrun swiftc "${flags[@]}" "${common[@]}" app/{Controller,Theme,Panel}.swift app/Drawing.swift app/Server.swift -o "$server/MacOS/FlyCursor"
 codesign --force --sign - "$stage/FlyCursor.app"
@@ -69,13 +97,18 @@ if [[ "${1:-}" == "--check" ]]; then
   [[ "$(plutil -extract TICapsLockLanguageSwitchCapable raw build/FlyCursor.app/Contents/Info.plist)" == true ]]
   [[ "$(plutil -extract ComponentInputModeDict.tsVisibleInputModeOrderedArrayKey.0 raw build/FlyCursor.app/Contents/Info.plist)" == local.inputmethod.Xiaohe.Shuangpin ]]
   xcrun swiftc "${flags[@]}" "${common[@]}" cursor/Check.swift -o build/CursorCheck
-  result=results/cursor-native.txt
+  serverResources=build/FlyCursor.app/Contents/Resources
+  result=build/cursor-native.txt
   if [[ "${checkpoint##*/}" != cursor-v2 ]]; then
     result=build/variant-check.txt
   fi
-  if [[ -x ../flytype/.venv/bin/python && -f ../flytype/data/corpus/lccc/test.tsv ]]; then
-    (cd ../flytype && .venv/bin/python -m general.eval_cursor --replay "$checkpoint") | build/CursorCheck "$dest/Contents/Resources" | tee "$result"
+  if [[ -x .venv/bin/python && -f data/corpus/lccc/test.tsv ]]; then
+    if [[ -n "$decoder" ]]; then
+      .venv/bin/python -m general.joint_eval "$decoder" "${eval_args[@]}"
+    else
+      .venv/bin/python -m general.eval_cursor --replay "$checkpoint"
+    fi | build/CursorCheck "$serverResources" | tee "$result"
   else
-    build/CursorCheck "$dest/Contents/Resources" < /dev/null
+    build/CursorCheck "$serverResources" < /dev/null
   fi
 fi

@@ -52,42 +52,34 @@ private final class StripView: NSView {
     if self.state.raw != state.raw { delta = 0 }
     hover = nil
     self.state = state
-    let items = state.visible
-    let columns = min(state.columns, items.count)
-    let rows = max(1, (items.count + state.columns - 1) / state.columns)
+    let rows = state.visibleRows
     let paged = state.expanded || state.hasNext
-    let budget = min(Frame.rowWidth, max(0, width - 10 - (paged ? 34 : 0)))
-    var widths = Array(repeating: CGFloat(0), count: columns)
-    for (i, entry) in items.enumerated() {
-      let w = state.firstRow == 0 && state.firstWidths.indices.contains(i)
-        ? state.firstWidths[i] : Frame.cellWidth(entry)
-      widths[i % state.columns] = max(widths[i % state.columns], w)
-    }
-    // Keep the columns aligned even as the row of selection keys moves.
-    var remaining = budget
-    for (n, i) in widths.indices.sorted(by: { widths[$0] < widths[$1] }).enumerated() {
-      widths[i] = min(widths[i], floor(remaining / CGFloat(widths.count - n)))
-      remaining -= widths[i]
-    }
-    // Keep the outer width stable, including when the grid opens.
-    if paged || columns == Frame.maxColumns {
-      let extra = max(0, budget - widths.reduce(0, +))
-      for i in widths.indices {
-        widths[i] += floor(extra / CGFloat(columns)) + (i < Int(extra) % columns ? 1 : 0)
-      }
-    }
-    var x: CGFloat = 5
+    let available = max(0, width - 10 - (paged ? 34 : 0))
+    let budget = min(available, max(Frame.rowWidth, state.widths.max() ?? 0))
+    let stride: CGFloat = 39
+    let height = CGFloat(rows.count - 1) * stride + 46
     cells = []
     arrows = []
-    let stride: CGFloat = 39
-    let height = CGFloat(rows - 1) * stride + 46
-    for w in widths {
-      cells.append(NSRect(x: x, y: height - 41, width: max(0, w - 2), height: 36))
-      x += w
-    }
-    for index in columns..<items.count {
-      cells.append(
-        cells[index % state.columns].offsetBy(dx: 0, dy: -CGFloat(index / state.columns) * stride))
+    var x: CGFloat = 5
+    for (line, range) in rows.enumerated() {
+      let widths = state.widths[range]
+      let natural = widths.reduce(0, +)
+      let fill = paged || range.count == Frame.maxColumns
+      let target = fill ? budget : min(budget, natural)
+      // Each row is packed independently. Only scale text for an unusually
+      // narrow screen or a single entry wider than the screen.
+      let count = CGFloat(range.count)
+      let inset = min(30, target / count)
+      let scale = min(1, (target - count * inset) / (natural - count * inset))
+      let extra = max(0, target - natural) / count
+      x = 5
+      for width in widths {
+        let next = x + inset + (width - inset) * scale + extra
+        cells.append(NSRect(x: x.rounded(), y: height - 41 - CGFloat(line) * stride,
+                            width: max(0, next.rounded() - x.rounded() - 2), height: 36))
+        x = next
+      }
+      x = x.rounded()
     }
     if paged {
       x += 4
@@ -112,15 +104,14 @@ private final class StripView: NSView {
       pill(
         ctx,
         NSRect(
-          x: first.minX, y: first.minY, width: cells[state.columns - 1].maxX - first.minX,
+          x: first.minX, y: first.minY, width: cells[state.rowOffset + state.items.count - 1].maxX - first.minX,
           height: 36), 8, skin.selection)
       ctx.restoreGState()
     }
-    let para = NSMutableParagraphStyle()
-    para.lineBreakMode = .byTruncatingTail
     for (i, cell) in cells.enumerated() {
       let focused = state.rowOffset + state.active == i
-      let numbered = i / state.columns == state.rowOffset / state.columns
+      let column = i - state.rowOffset
+      let numbered = state.items.indices.contains(column)
       if hover == i && !focused {
         ctx.saveGState()
         ctx.setAlpha(0.12)
@@ -132,17 +123,22 @@ private final class StripView: NSView {
         ctx.saveGState()
         if focused { ctx.setAlpha(0.88) }
         label(
-          ctx, String(i % state.columns + 1), cell.minX + 9, cell.minY + 13, 11.5,
+          ctx, String(column + 1), cell.minX + 9, cell.minY + 13, 11.5,
           focused ? skin.active : skin.muted)
         ctx.restoreGState()
       }
       let c = NSColor(cgColor: rgb(focused ? skin.active : skin.text)) ?? .labelColor
       let face = !items[i].isSymbol ? font : (NerdSymbols.font ?? font)
       let symbol = items[i].isSymbol
-      (items[i].text as NSString).draw(
-        in: NSRect(x: cell.minX + 22, y: cell.minY + (symbol ? 2 : 4),
-                   width: max(0, cell.width - 24), height: symbol ? 30 : 25),
-        withAttributes: [.font: face, .foregroundColor: c, .paragraphStyle: para])
+      let textWidth = max(1, state.widths[state.visibleStart + i] - 36)
+      let scale = min(1, max(0, cell.width - 24) / textWidth)
+      guard scale > 0 else { continue }
+      ctx.saveGState()
+      ctx.translateBy(x: cell.minX + 22, y: cell.midY)
+      ctx.scaleBy(x: scale, y: scale)
+      (items[i].text as NSString).draw(at: NSPoint(x: 0, y: symbol ? -16 : -14),
+                                      withAttributes: [.font: face, .foregroundColor: c])
+      ctx.restoreGState()
     }
     if let first = arrows.first {
       pill(
@@ -267,6 +263,15 @@ extension CandidatePanel {
     smokeCheck(strip.cells.indices.contains(index))
     click(strip.cells[index])
   }
+  func checkVisibleWidths() {
+    let f = strip.state
+    smokeCheck(strip.cells.count == f.visible.count)
+    for (i, entry) in f.visible.enumerated() {
+      let room = strip.cells[i].width - 24
+      let actual = (entry.text as NSString).size(withAttributes: [.font: Frame.font]).width
+      smokeCheck(room >= actual, "insufficient width for " + entry.text)
+    }
+  }
   static func checkLayout() {
     let strip = StripView()
     for text in ["汉", "渲染", "候选长度", "我们明天再去吧", "A股", "nViM", "𠀀"] {
@@ -277,7 +282,8 @@ extension CandidatePanel {
       let pool = (0..<60).map { Entry(text: word, engineIndex: $0) }
       var row = Frame()
       row.fit(pool)
-      smokeCheck(row.columns == count, "unexpected column count for " + word)
+      smokeCheck(row.ranges.first?.count == count, "unexpected column count for " + word)
+      smokeCheck(row.widths.count == count, "measured hidden rows")
       row.display(pool, target: 0, column: 0, top: 0, expanded: false)
       let size = strip.layout(row, 1120)
       smokeCheck(size.width == 644 && strip.cells.count == count)
@@ -286,7 +292,10 @@ extension CandidatePanel {
       smokeCheck(row.items[0].engineIndex == count && row.visible[row.rowOffset] == row.items[0])
     }
     let words = ["一条比较长的候选短语"] + Array(repeating: "甲", count: 8)
-    let frame = Frame(items: words.map { Entry(text: $0, engineIndex: -1) }, hasNext: true)
+    let pool = words.map { Entry(text: $0, engineIndex: -1) }
+    var frame = Frame()
+    frame.fit(pool)
+    frame.display(pool, target: 0, column: 0, top: 0, expanded: false)
     let wide = strip.layout(frame, 1120)
     smokeCheck(
       strip.cells.count >= 2 && strip.cells[0].width > strip.cells[1].width * 2 && wide.width < 1120
@@ -294,7 +303,10 @@ extension CandidatePanel {
     let narrow = strip.layout(frame, 600)
     smokeCheck(
       strip.cells.count >= 2 && narrow.width <= 600 && strip.cells[0].width > strip.cells[1].width)
-    let short = strip.layout(Frame(items: Array(frame.items.suffix(2))), 1120)
+    let few = Array(pool.suffix(2))
+    frame.fit(few)
+    frame.display(few, target: 0, column: 0, top: 0, expanded: false)
+    let short = strip.layout(frame, 1120)
     smokeCheck(short.width < narrow.width && strip.arrows.isEmpty)
   }
 }

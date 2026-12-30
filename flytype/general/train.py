@@ -18,7 +18,9 @@ DILATIONS = (1, 1, 2, 4)
 
 ADAPT = ("adapt-control", "adapt-community")
 BALANCED = ("balanced", "balanced-large")
-GLOBAL = ("global-small", "global-large", *BALANCED, *ADAPT)
+LIBRARY = ("library", "library-control")
+SCALE = ("scale", *LIBRARY)
+GLOBAL = ("global-small", "global-large", *SCALE, *BALANCED, *ADAPT)
 
 
 def codes(key):
@@ -110,7 +112,7 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
     if expanded:
         from itertools import chain
         files = ["extra.tsv"] if expanded is True else ["extra.tsv", "more.tsv"]
-        if expanded in (*BALANCED, *ADAPT):
+        if expanded in (*BALANCED, *ADAPT, *SCALE):
             files.append("balanced.tsv")
         if core is not None:
             core.extend(range(len(groups["train"])))
@@ -221,6 +223,18 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
             width = 512 if expanded in ("global-large","balanced-large") else 256
             cfg["transformer"]=dict(width=width,layers=4,heads=width//64,ffn=3*width)
             base = ROOT / "private" / {"balanced":"cursor-global-small","balanced-large":"cursor-global-large"}.get(expanded,"cursor-wide")
+            if expanded in SCALE:
+                from general.scale import blocks
+                base = ROOT / "private/cursor-balanced"
+                if expanded in LIBRARY:
+                    if expanded == "library":
+                        base = ROOT / "private/cursor-scale"
+                    extra = blocks(cfg, ("textbooks", "phrases"))
+                    # Tatoeba is the first block in dataset(), in original order.
+                    n = sum(line.startswith("train\t") for line in (BASE / "aligned.tsv").open())
+                    train = train[:n]
+                else:
+                    extra = blocks(cfg)
             if expanded in ADAPT:
                 base = ROOT / "private/cursor-balanced"
                 train = adaptation(train, cfg, expanded.removeprefix("adapt-"))
@@ -298,13 +312,15 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
     step = mx.compile(step_raw, inputs=mx.random.state, outputs=mx.random.state)
 
     def batches(data):
-        for maxlen in (8, 12, 16, 24):
-            lo = {8: 0, 12: 8, 16: 12, 24: 16}[maxlen]
-            length = (data[:, 0] != 0).sum(axis=1)
+        length = (data[:, 0] != 0).sum(axis=1)
+        lo = 0
+        for maxlen in ((4, 8, 12, 16, 24) if expanded in SCALE else (8, 12, 16, 24)):
             bucket = data[(length > lo) & (length <= maxlen)]
-            for i in range(0, len(bucket), 128):
+            lo = maxlen
+            batch_size = 256 if expanded in SCALE and maxlen <= 8 else 128
+            for i in range(0, len(bucket), batch_size):
                 # Keep all non-padding positions including unknown dev keys.
-                yield mx.array(bucket[i : i + 128, :, :maxlen])
+                yield mx.array(bucket[i : i + batch_size, :, :maxlen])
 
     def validation(p, dev=dev):
         vs = []
@@ -331,6 +347,10 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         meta.update(warm_start="cursor-v2", replay=16000,
                     validation_rows={k: len(v) for k, v in checks.items()},
                     baseline={k: validation(params, v) for k, v in checks.items()})
+    if expanded in SCALE:
+        meta.pop("windows_per_epoch")
+        meta["supplement"] = {k: len(v) for k, v in extra.items()}
+        meta["rows"] += sum(meta["supplement"].values())
     print("training", meta, flush=True)
     start = time.perf_counter()
     if core is not None:
@@ -339,8 +359,8 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
     epochs = 1 if "transformer" in cfg else 3 if core is not None else 2 if trial or expanded else 8
     if expanded in BALANCED:
         epochs = 3
-    if expanded in ADAPT:
-        epochs = 2
+    if expanded in ADAPT or expanded in SCALE:
+        epochs = 3 if expanded in LIBRARY else 2
     for epoch in range(epochs):
         if core is not None:
             if epoch == 1:
@@ -352,6 +372,14 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
             opt.learning_rate = [0.0003,0.00015,0.00007][epoch]
             stage = "pretrain" if epoch == 0 else "posttrain"
             print(stage, len(train), flush=True)
+        elif expanded in LIBRARY:
+            from general.scale import library_chunks
+            opt.learning_rate = [4e-5, 3e-5, 2e-5][epoch]
+            chunks = library_chunks(train, extra, windows, rng, sum(DILATIONS), epoch)
+        elif expanded == "scale":
+            from general.scale import epoch_chunks
+            opt.learning_rate = [4e-5, 3e-5][epoch]
+            chunks = epoch_chunks(train, extra, windows, rng, sum(DILATIONS), epoch)
         elif cursor:
             batch_data = windows.sample(train, rng)
             rng.shuffle(batch_data)
@@ -378,7 +406,7 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         if core is not None:
             rng.shuffle(train)
             chunks = (windows.sample(train[i:i+65536],rng) for i in range(0,len(train),65536))
-        else:
+        elif expanded not in SCALE:
             chunks = (batch_data,)
         processed = 0
         for chunk in chunks:
@@ -390,7 +418,11 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
                 mx.eval(params, state, val)
                 losses.append(val.item())
                 if "transformer" in cfg and len(losses)%500==0:
-                    print(len(losses),len(batches_list),float(np.mean(losses[-500:])),round(time.perf_counter()-start),flush=True)
+                    current = len(losses)
+                    total = len(batches_list) if expanded not in SCALE else processed + len(chunk)
+                    label = "through rows" if expanded in SCALE else "of steps"
+                    print(current, label, total, float(np.mean(losses[-500:])),
+                          round(time.perf_counter()-start), flush=True)
             processed += len(chunk)
             if core is not None:
                 print(stage,processed,round(time.perf_counter()-start,1),flush=True)
@@ -404,6 +436,8 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
                 seconds=time.perf_counter() - start,
             )
         )
+        if expanded in SCALE:
+            meta["steps"][-1]["windows"] = processed
         if core is not None:
             meta["steps"][-1].update(stage=stage,rows=len(train))
         if trial:
