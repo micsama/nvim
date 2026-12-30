@@ -1,6 +1,6 @@
 # 小鹤前文 · 下一步与验收
 
-**当前试用**　0.2.12 · 现代中文 + 半码 + 成语诗文（`lattice-modern-phrases`），2026-12-30。已验证自动切换、备份、安装与恢复小鹤。教材版仍可通过 `--phrases` 构建。
+**当前试用**　0.2.12 · 现代中文 + 半码 + 常用词 + 成语诗文（`lattice-modern-mean-pairs-common-phrases`），2026-12-30。已验证自动切换、备份、安装与恢复小鹤。教材版仍可通过 `--phrases` 构建。
 
 [安装与使用](README.md) · [错例排查工具](BADCASE.md) · [训练与解码](general/README.md) · [公开评测与取舍](results/scale.md)
 
@@ -38,7 +38,7 @@ build/FlyCursor.app/Contents/MacOS/FlyCursor --check
 (cd build && mkdir -p results && ./小鹤前文试打.app/Contents/MacOS/FlyCursor --smoke)
 ```
 
-第一条检查输入法包、控制器和模型，输出应包含 `lattice-modern-phrases`。第二条在独立窗口模拟按键，将截图写入 `build/results/`。两项都不切换输入源，不写日常选词记录。
+第一条检查输入法包、控制器和模型，输出应包含 `lattice-modern-mean-pairs-common-phrases`。第二条在独立窗口模拟按键，将截图写入 `build/results/`。两项都不切换输入源，不写日常选词记录。
 
 ### 系统切换与耗时
 

@@ -5,11 +5,12 @@ mkdir -p build
 decoder=""
 checkpoint=private/cursor-balanced
 eval_args=(--replay)
+lattice_args=()
 case "${1:-}" in
   --gated) decoder=gated; shift ;;
   --gated-half) decoder=half; shift ;;
   --phrases) decoder=phrases; shift ;;
-  --modern) decoder=phrases; checkpoint=private/cursor-modern; eval_args+=(--encoder modern); shift ;;
+  --modern) decoder=phrases; checkpoint=private/cursor-modern-mean-pairs; eval_args+=(--encoder modern-mean-pairs --words); lattice_args+=(--words); shift ;;
   --gated-prefix) decoder=prefix; shift ;;
   --scale) decoder=prefix; checkpoint=private/cursor-scale; eval_args+=(--encoder scale); shift ;;
   --library) decoder=prefix; checkpoint=private/cursor-library; eval_args+=(--encoder library); shift ;;
@@ -25,15 +26,16 @@ stage=$(mktemp -d "$PWD/build/.cursor.XXXXXX")
 out="$stage/小鹤前文试打.app/Contents"
 mkdir -p "$out"/{MacOS,Resources/Licenses}
 if [[ -n "$decoder" ]]; then
-  lattice_args=(--lattice "private/lattice-$decoder")
+  lattice="private/lattice-$decoder"
   if [[ "$decoder" == phrases ]]; then
-    lattice_args=(--lattice private/lattice-half --phrases)
+    lattice=private/lattice-half
+    lattice_args+=(--phrases)
     for source in THUOCL idiom poetry; do
       cp "data/corpus/sources/$source/$source-LICENSE" "$out/Resources/Licenses/"
     done
   fi
   .venv/bin/python general/export.py --cursor --checkpoint "$checkpoint" \
-    "${lattice_args[@]}" --out "$out/Resources"
+    --lattice "$lattice" ${lattice_args[@]+"${lattice_args[@]}"} --out "$out/Resources"
   cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
 else
   checkpoint=$(cd "${CHECKPOINT:-checkpoints/cursor-v2}" && pwd)

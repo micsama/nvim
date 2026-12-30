@@ -6,7 +6,9 @@ from collections import Counter
 import numpy as np
 
 from general.eval import Predictor, ROOT
-from general.lattice import blend_context, decode, decode_refined
+from general.lattice import blend_context, decode, decode_refined, ranked
+from general.phrase_counts import bonuses, load
+from general.common_words import PATH
 from general.staged_eval import cases
 
 
@@ -19,17 +21,14 @@ def load_decoder(name, base):
     return (decode_refined if cfg.get("variant") == "refine" else decode), factors
 
 
-def compare(names, fuse, replay=False, encoder=None, average=None):
+def compare(names, fuse, replay=False, encoder=None, average=None, words=None):
     base = ROOT / "private/cursor-balanced"
     model = Predictor(base if not encoder else ROOT / "private" / ("cursor-" + encoder))
     if encoder:
         original = json.loads((base/"config.json").read_text())
         assert all(model.cfg[key] == original[key] for key in ("width", "table"))
     decoders = {name: load_decoder(name, base) for name in names}
-    if "phrases" in names:
-        from general.phrase_counts import bonuses, load
-        from general.lattice import ranked
-        prior = load()
+    prior = load() if "phrases" in names else {}
     if fuse:
         other = Predictor(ROOT / "private" / ("cursor-" + fuse))
         assert model.cfg["table"] == other.cfg["table"]
@@ -54,8 +53,9 @@ def compare(names, fuse, replay=False, encoder=None, average=None):
         for name, (decoder, factors) in decoders.items():
             values, h = blend_context(model, keys, left, raw, states) if name in ("half", "prefix", "phrases") else (raw, states)
             scores = [(c,v,model.code[keys[2*i:2*i+2]][2].start) for i,(c,v) in enumerate(values)]
-            if name == "phrases" and keys in prior:
-                pred = ranked(scores, factors, h, 3, phrases=bonuses(prior, keys),
+            phrases = bonuses(prior, keys) if name == "phrases" else ()
+            if phrases or words:
+                pred = ranked(scores, factors, h, 3, phrases=phrases, words=words,
                               contextual=left[-1:] in model.context)[0]
             else:
                 pred = decoder(scores, factors, h)
@@ -69,14 +69,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="+")
     modes = parser.add_mutually_exclusive_group()
-    alternatives = ["modern", "scale", "library", "library-control", "balanced-large", "adapt-community", "adapt-control"]
+    alternatives = ["modern", "modern-words", "modern-pairs", "modern-mean-words", "modern-mean-pairs",
+                    "scale", "library", "library-control",
+                    "balanced-large", "adapt-community", "adapt-control"]
     modes.add_argument("--fuse", choices=alternatives)
     modes.add_argument("--encoder", choices=alternatives)
     modes.add_argument("--average", choices=["adapt-community", "adapt-control"])
     parser.add_argument("--replay", action="store_true", help="public rows for CursorCheck")
+    parser.add_argument("--words", action="store_true")
     args = parser.parse_args()
     if args.replay and len(args.names) != 1:
         parser.error("--replay requires one decoder")
-    results = compare(args.names, args.fuse, args.replay, args.encoder, args.average)
+    if args.words and not set(args.names) <= {"half", "phrases"}:
+        parser.error("--words requires half or phrases")
+    words = set(PATH.read_text().splitlines()) if args.words else None
+    results = compare(args.names, args.fuse, args.replay, args.encoder, args.average, words)
     if not args.replay:
         print(json.dumps(results, indent=2))

@@ -5,7 +5,7 @@
 static void attention(float *qkv, float *ctx, int n, int W, int heads) {
     int d = W/heads;
     for (int a=0;a<heads;a++) {
-      float weights[64*64];
+      float weights[n*n];
       float *q = qkv+a*d, *k = q+W, *v = k+W;
       cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,n,n,d,1.f/sqrtf(d),
                   q,3*W,k,3*W,0,weights,n);
@@ -66,7 +66,8 @@ bool cursor_logits(const void *data, int W, int S, int C,
   float (*h)[W] = (void *)scratch;
   const float *head = parallel(data,S,prefix+count,W,layers,dilations,tokens,h);
   if (global_layers) {
-    if (prefix+count>64 || heads<1 || d%heads || d<W) return false;
+    // Attention weights live on the stack: 256 KB per head at this length.
+    if (prefix+count>256 || heads<1 || d%heads || d<W) return false;
     head=global_context(head,scratch,prefix+count,W,d,heads,global_layers,ffn);
   }
   const float *bias = head + C*W;

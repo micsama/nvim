@@ -2,19 +2,11 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
 from general.phrase_counts import bonuses, load
 from general.eval import Predictor, ROOT
 from general.joint_eval import load_decoder
 from general.lattice import blend_context, ranked
-from general.typing_test import BUILD
-
-
-def decode(resources, queries):
-    entries = "".join(left + "\t" + keys + "\n" for left, keys in queries)
-    result = subprocess.run([BUILD / "CursorCheck", resources, "--decode"], input=entries,
-                            text=True, capture_output=True, check=True)
-    return [json.loads(row) for row in result.stdout.splitlines()]
+from general.scale_eval import decode
 
 
 def check(base, augmented):
@@ -29,14 +21,16 @@ def check(base, augmented):
     expected = decode(base, queries)
     actual = decode(augmented, queries)
     config = json.loads((augmented / "syllables.json").read_text())
+    words = set((augmented / "common-words.txt").read_text().splitlines()) if "-common" in config["checkpoint"] else None
     model = Predictor(ROOT / "private" / config.get("encoder", "cursor-balanced"))
     _, factors = load_decoder("half", ROOT / "private/cursor-balanced")
     for (left, k), before, after in zip(queries, expected, actual, strict=True):
         reference = before
-        if k in prior:
+        if k in prior or words:
             raw, h = blend_context(model, k, left, *model.features(k, left))
             nodes = [(c, v, model.code[k[2*i:2*i+2]][2].start) for i, (c, v) in enumerate(raw)]
-            reference = ranked(nodes, factors, h, 3, phrases=bonuses(prior, k), contextual=bool(left))
+            reference = ranked(nodes, factors, h, 3, phrases=bonuses(prior, k),
+                               contextual=bool(left), words=words)
         assert reference == after, (k, before, reference, after)
         assert len(after) == len(set(after))
     print("PASS  top three candidates", len(queries), "queries, shared weights")

@@ -166,7 +166,7 @@ final class FlyInputController: IMKInputController {
       hideLists()
       return
     }
-    let e = engine.handle("return")
+    let e = engine.handle("commit")
     apply(e, to: c)
   }
   override func deactivateServer(_ sender: Any!) {
@@ -227,7 +227,8 @@ final class FlyInputController: IMKInputController {
     case "lattice-gated": name = "balanced + gated"
     case "lattice-half": name = "balanced + gated（半码增强）"
     case "lattice-phrases": name = "半码增强 + 成语诗文"
-    case "lattice-modern-phrases": name = "现代中文 + 半码 + 成语诗文"
+    case "lattice-modern-phrases", "lattice-modern-mean-pairs-phrases": name = "现代中文 + 半码 + 成语诗文"
+    case "lattice-modern-mean-pairs-common-phrases": name = "现代中文 + 半码 + 常用词 + 成语诗文"
     case "lattice-prefix": name = "balanced + gated（固定前文）"
     case "lattice-scale": name = "scale + gated（语料扩容）"
     case "lattice-library": name = "library + gated（教材与诗文）"

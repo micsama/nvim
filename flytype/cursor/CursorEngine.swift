@@ -89,6 +89,12 @@ final class CursorEngine: ConversionEngine {
     clear()
     return Effect(text: text)
   }
+  private func commitWord(_ word: String) -> Effect {
+    let text = chosen + word
+    feedback?.literal(word)
+    resetFrame()
+    return Effect(text: text)
+  }
   private func show(_ page: Int, column: Int = 0, expanded: Bool = true) {
     let row = max(0, page)
     let top = min(row, max(frame.firstRow, row + 1 - Frame.rows))
@@ -133,6 +139,11 @@ final class CursorEngine: ConversionEngine {
     if whole, let icon = NerdSymbols.match(keys) {
       pool.insert(icon, at: 1)
     }
+    // A learned word replaces the bare letters, and never takes over Chinese.
+    if let word = personal?.word(pending) {
+      let entry = Entry(text: word, engineIndex: pending.count, isWord: true)
+      if pool[0].text == pending { pool[0] = entry } else { pool.insert(entry, at: 1) }
+    }
     return pool
   }
   private func choose(_ entry: Entry, rank: Int, action: String) -> Effect {
@@ -142,6 +153,7 @@ final class CursorEngine: ConversionEngine {
     }
     #endif
     if entry.isSymbol { return commit(entry.text) }
+    if entry.isWord { return commitWord(entry.text) }
     feedback?.pick(
       context: model.modelContext(prefix + chosen), keys: pending, entry: entry, rank: rank,
       pool: pool, action: action)
@@ -213,7 +225,9 @@ final class CursorEngine: ConversionEngine {
     switch key {
     case "escape":
       if frame.expanded { show(0, expanded: false) } else { clear() }
-    case "return": return commit(frame.marked)
+    case "return": return commitWord(pending)
+    // Focus or input source changed. Unfinished keys are not a word.
+    case "commit": return commit(frame.marked)
     case "backspace":
       if chosenKeys.isEmpty {
         pending.removeLast()

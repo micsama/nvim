@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from array import array
 import struct
+import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,10 +16,11 @@ parser.add_argument("--checkpoint", type=Path)
 parser.add_argument("--out", type=Path)
 parser.add_argument("--lattice",type=Path)
 parser.add_argument("--phrases", action="store_true")
+parser.add_argument("--words", action="store_true")
 args = parser.parse_args()
 cursor = args.cursor
-if args.phrases and (not cursor or not args.lattice or args.lattice.name != "lattice-half"):
-    parser.error("--phrases requires --cursor and lattice-half")
+if (args.phrases or args.words) and (not cursor or not args.lattice or args.lattice.name != "lattice-half"):
+    parser.error("--phrases and --words require --cursor and lattice-half")
 folder = args.checkpoint or ROOT / "checkpoints" / ("cursor-v2" if cursor else "social-v1")
 cfg = json.loads((folder / "config.json").read_text())
 if cfg.get("architecture")=="transformer":
@@ -89,7 +91,7 @@ if args.lattice:
         parser.error("This decoder currently supports offline evaluation only")
     name = args.lattice.name
     if ((folder.name in ("cursor-scale", "cursor-library", "cursor-library-control") and name == "lattice-prefix")
-            or (folder.name == "cursor-modern" and name == "lattice-half")):
+            or (folder.name.startswith("cursor-modern") and name == "lattice-half")):
         # Keep the decoder fixed for the data comparison. Character and code
         # ordering must match, including the offsets used by the edge tables.
         original = json.loads((folder.parent / meta["base"] / "config.json").read_text())
@@ -99,10 +101,14 @@ if args.lattice:
         name = folder.name.replace("cursor-", "lattice-")
     elif meta["base"] != folder.name:
         parser.error("Lattice was trained with a different encoder")
+    if args.words:
+        shutil.copyfile(ROOT/"private/scale-data/common-words.txt", out/"common-words.txt")
+        (out/"Licenses").mkdir(exist_ok=True)
+        shutil.copyfile(ROOT/"data/corpus/sources/jieba/jieba-LICENSE", out/"Licenses/jieba-LICENSE")
+        name += "-common"
     if args.phrases:
-        import shutil
         shutil.copyfile(ROOT/"private/scale-data/phrase-prior.tsv", out/"phrase-prior.tsv")
-        name = "lattice-modern-phrases" if folder.name == "cursor-modern" else "lattice-phrases"
+        name = "lattice-phrases" if name == "lattice-half" else name + "-phrases"
     rows.update(checkpoint=name, rank=meta["rank"], topK=meta["k"])
     if "contextWeight" in meta:
         rows["contextWeight"] = meta["contextWeight"]

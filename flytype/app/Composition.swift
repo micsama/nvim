@@ -11,26 +11,28 @@ struct CandidateScore: Codable, Equatable {
   let raw: Float?
   let base: Float
   let phrase: Float
+  let common: Float
   let personal: Float
   let final: Float
   let personalOnly: Bool
   let boundary: Boundary?
 
   func precedes(_ other: Self, personalized: Bool = true) -> Bool {
-    let a = personalized ? final : base + phrase
-    let b = personalized ? other.final : other.base + other.phrase
+    let a = personalized ? final : base + phrase + common
+    let b = personalized ? other.final : other.base + other.phrase + other.common
     return a == b ? (raw ?? -.infinity) > (other.raw ?? -.infinity) : a > b
   }
 
-  init(raw: Float?, base: Float, phrase: Float = 0, personal: Float = 0,
+  init(raw: Float?, base: Float, phrase: Float = 0, common: Float = 0, personal: Float = 0,
        personalOnly: Bool = false, boundary: Boundary? = nil) {
     self.raw = raw
     self.base = base
     self.phrase = phrase
+    self.common = common
     self.personal = personal
     self.personalOnly = personalOnly
     self.boundary = boundary
-    final = base + phrase + personal
+    final = base + phrase + common + personal
   }
 }
 
@@ -38,6 +40,7 @@ struct Entry: Equatable {
   let text: String
   let engineIndex: Int
   var isSymbol = false
+  var isWord = false
   var score: CandidateScore?
 }
 

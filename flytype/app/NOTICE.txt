@@ -24,3 +24,8 @@ CC BY 2.0 FR. Contributors and transformations in contributors.txt.
 MDN contributors, Chinese JavaScript Guide. Sources listed in sources.tsv.
 Chinese runs extracted and converted to Xiaohe key pairs, CC BY-SA 2.5.
 https://creativecommons.org/licenses/by-sa/2.5/
+
+Common word list derived from the jieba dictionary (MIT).
+https://github.com/fxsjy/jieba
+Two to six character words with a frequency of at least 20, frequencies removed.
+See jieba-LICENSE.

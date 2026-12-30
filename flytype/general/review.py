@@ -30,6 +30,7 @@ def save(name, rows):
 
 def collect(events):
     prior = None
+    common = None
     models = {}
     decoders = {}
     erased = {e["id"] for e in events if e["action"] == "backspace"}
@@ -44,31 +45,32 @@ def collect(events):
             continue
         pool = [s for s in picks[0]["top"] if len(s) == len(text)]
         name = e["model"]
-        if name in ("lattice-modern", "lattice-modern-phrases"):
-            base = "cursor-modern"
-        elif name in ("lattice-scale", "lattice-library"):
-            base = name.replace("lattice-", "cursor-")
-        elif name in ("lattice-gated", "lattice-half", "lattice-prefix", "lattice-phrases"):
+        variant = name.removesuffix("-phrases")
+        use_words = variant.endswith("-common")
+        stem = variant.removesuffix("-common")
+        decoder = None
+        if stem.startswith("lattice-modern"):
+            base, decoder = stem.replace("lattice-", "cursor-"), "half"
+        elif stem in ("lattice-scale", "lattice-library"):
+            base, decoder = stem.replace("lattice-", "cursor-"), "prefix"
+        elif stem in ("lattice-gated", "lattice-half", "lattice-prefix", "lattice"):
             base = "cursor-balanced"
+            decoder = "half" if stem == "lattice" else stem.removeprefix("lattice-")
         else:
             base = name
         if base not in models:
             models[base] = Predictor(base if base == "cursor-v2" else ROOT/"private"/base)
         model = models[base]
         scores, states = model.features(keys, left)
-        if base == "cursor-modern" or name in ("lattice-half", "lattice-prefix", "lattice-scale", "lattice-library", "lattice-phrases"):
+        if decoder in ("half", "prefix"):
             from general.lattice import blend_context
             scores, states = blend_context(model, keys, left, scores, states)
         raw = direct(scores, 9)
-        if base != name and len(scores) > 1:
+        if decoder and len(scores) > 1:
             from general.joint_eval import load_decoder
             from general.lattice import ranked
-            if name not in decoders:
-                if base == "cursor-modern":
-                    decoder = "half"
-                else:
-                    decoder = "prefix" if name in ("lattice-scale", "lattice-library") else name.removeprefix("lattice-")
-                _, decoders[name] = load_decoder(decoder, ROOT/"private/cursor-balanced")
+            if decoder not in decoders:
+                _, decoders[decoder] = load_decoder(decoder, ROOT/"private/cursor-balanced")
             nodes = [(c, v, model.code[keys[2*i:2*i+2]][2].start)
                      for i, (c, v) in enumerate(scores)]
             terms = ()
@@ -77,7 +79,11 @@ def collect(events):
                 if prior is None:
                     prior = load()
                 terms = bonuses(prior, keys)
-            raw = ranked(nodes, decoders[name], states, 9, phrases=terms,
+            if use_words and common is None:
+                from general.common_words import PATH
+                common = set(PATH.read_text().splitlines())
+            raw = ranked(nodes, decoders[decoder], states, 9, phrases=terms,
+                         words=common if use_words else None,
                          contextual=left[-1:] in model.context)
         shown = pool[0] if pool else None
         pool.extend(raw)

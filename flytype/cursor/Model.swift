@@ -42,6 +42,56 @@ private struct PhrasePrior {
   }
 }
 
+/// Binary membership, no frequencies: the model decides how common a word is.
+private struct CommonWords {
+  // Up to six basic Han characters, 15 bits each.
+  private struct Key: Hashable { var high: UInt64 = 0; var low: UInt64 = 0
+    mutating func append(_ code: UInt64) {
+      high = high << 15 | low >> 45
+      low = (low << 15 | code) & (1 << 60 - 1)
+    }
+  }
+  private var words: Set<Key> = []
+  private static let longest = 6
+
+  private static func code(_ unit: UInt16) -> UInt64? {
+    (0x4E00...0x9FFF).contains(unit) ? UInt64(unit - 0x4E00) + 1 : nil
+  }
+
+  init(_ url: URL) throws {
+    let text = try String(contentsOf: url, encoding: .utf8)
+    var key = Key()
+    for unit in text.utf16 {
+      if unit == 10 {
+        words.insert(key)
+        key = Key()
+      } else {
+        guard let code = Self.code(unit) else { throw CocoaError(.fileReadCorruptFile) }
+        key.append(code)
+      }
+    }
+    guard !words.isEmpty, key == Key() else { throw CocoaError(.fileReadCorruptFile) }
+  }
+
+  /// Best segmentation without overlaps, counting the links inside words.
+  func bonus(_ text: String) -> Float {
+    let codes = text.utf16.map(Self.code)
+    var best = [Int](repeating: 0, count: codes.count + 1)
+    for start in codes.indices {
+      best[start + 1] = max(best[start + 1], best[start])
+      var key = Key()
+      for end in start..<min(codes.count, start + Self.longest) {
+        guard let code = codes[end] else { break }
+        key.append(code)
+        if end > start && best[start] + end - start > best[end + 1] && words.contains(key) {
+          best[end + 1] = best[start] + end - start
+        }
+      }
+    }
+    return 0.6 * Float(best[codes.count])
+  }
+}
+
 /// Each two-key syllable has one contiguous slice in the output projection.
 /// A final initial uses the union of its slices, trained with that same mask.
 final class CursorModel {
@@ -72,6 +122,7 @@ final class CursorModel {
   private let weights: Data
   private let edges: [Float]
   private let prior: PhrasePrior?
+  private let common: CommonWords?
   let readings: [String: String]
   private var table: [String: Bucket] = [:]
   private var context: [Character: Int32] = [:]
@@ -86,6 +137,8 @@ final class CursorModel {
     config = cfg
     prior = cfg.checkpoint.hasSuffix("-phrases")
       ? try PhrasePrior(root.appendingPathComponent("phrase-prior.tsv")) : nil
+    common = cfg.checkpoint.contains("-common")
+      ? try CommonWords(root.appendingPathComponent("common-words.txt")) : nil
     let rows = cfg.table
     let w = Int(cfg.width)
     let n = rows.count + cfg.initials.count + cfg.context_chars.count
@@ -168,6 +221,16 @@ final class CursorModel {
       }
     }
     let partition = logSum(suffix[0])
+    // Word bonuses reweight the complete paths, and so every prefix of them.
+    // Paths outside this list are assumed to earn the average bonus. Giving
+    // them none would overstate every prefix of a long sentence.
+    let known = sentences.compactMap { entry -> (text: String, p: Float, bonus: Float)? in
+      guard let s = entry.score, let raw = s.raw else { return nil }
+      return (entry.text, expf(raw / temperature - partition), s.final - s.base)
+    }
+    let typical = known.reduce(0) { $0 + $1.p * $1.bonus } / max(known.reduce(0) { $0 + $1.p }, .leastNormalMagnitude)
+    let boosts = known.map { (text: $0.text, extra: $0.p * (expf(($0.bonus - typical) / temperature) - 1)) }
+    let total = boosts.reduce(1) { $0 + $1.extra }
 
     struct Choice { let entry: Entry; let count: Int; let p: Float }
     var choices: [Choice] = []
@@ -188,6 +251,12 @@ final class CursorModel {
       starts.append(raw)
       previous = j
     }
+    if !boosts.isEmpty {
+      for i in mass.indices.dropFirst() {
+        let head = best.text.prefix(i)
+        mass[i] = min(mass[i-1], boosts.reduce(mass[i]) { $0 + ($1.text.hasPrefix(head) ? $1.extra : 0) } / total)
+      }
+    }
     if mass.count > 3 {
       for i in 2..<min(n, mass.count - 1) {
         let evidence = CandidateScore.Boundary(
@@ -201,16 +270,16 @@ final class CursorModel {
     }
     func probability(_ s: CandidateScore) -> Float {
       guard let raw = s.raw else { return 0 }
-      return min(1, expf((raw + s.phrase + s.personal) / temperature - partition))
+      return min(1, expf((raw + s.final - s.base - typical) / temperature - partition) / total)
     }
     for entry in sentences.dropFirst().enumerated().filter({ $0.offset < 7 || $0.element.score!.personal > 0 }).map(\.element) {
       choices.append(Choice(entry: entry, count: n, p: probability(entry.score!)))
     }
     var shown = [Choice(entry: best, count: n, p: probability(score))]
-    // At most three items before the single characters. Long sentences fill the
-    // row quickly, so leave one of those places to a prefix.
+    // At most three items before the single characters. Similar sentences must
+    // not crowd out the prefix they share, so leave one place to it.
     let limit = 3
-    let sentenceLimit = n < 5 ? limit : 2
+    let sentenceLimit = n < 3 ? limit : 2
     // Terms the user picked before keep their place next to the first sentence.
     while shown.count < sentenceLimit,
           let i = choices.firstIndex(where: { $0.count == n && $0.entry.score!.personal > 0 }) {
@@ -248,7 +317,7 @@ final class CursorModel {
     var buckets: [Bucket] = []
     for i in stride(from: 0, to: bytes.count, by: 2) {
       let k = String(decoding: bytes[i..<min(i + 2, bytes.count)], as: UTF8.self)
-      guard let b = table[k], buckets.count < 24 else { break }
+      guard let b = table[k] else { break }
       buckets.append(b)
     }
     guard !buckets.isEmpty else { return prediction }
@@ -420,6 +489,7 @@ final class CursorModel {
       } ?? -span
       let score = CandidateScore(
         raw: raw[word], base: base, phrase: phraseWeight * (phrases[word] ?? 0),
+        common: common?.bonus(word) ?? 0,
         personal: personal[word] ?? 0, personalOnly: supplied.contains(word) && phrases[word] == nil)
       return Entry(text: word, engineIndex: bytes.count, score: score)
     }

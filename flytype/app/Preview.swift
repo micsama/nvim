@@ -88,7 +88,7 @@ final class TrialText: NSTextView {
     }
   }
   func finish() {
-    if let input, input.frame.composing { update(input.handle("return")) }
+    if let input, input.frame.composing { update(input.handle("commit")) }
     list.hide()
   }
   override func mouseDown(with event: NSEvent) {

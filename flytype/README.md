@@ -1,6 +1,6 @@
 # 小鹤前文 0.2.12
 
-macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **现代中文 + 半码 + 成语诗文**（`lattice-modern-phrases`），支持整句连打、末字只打首键、选定前半句后继续转换。
+macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **现代中文 + 半码 + 常用词 + 成语诗文**（`lattice-modern-mean-pairs-common-phrases`），支持整句连打、末字只打首键、选定前半句后继续转换。
 
 [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](BADCASE.md) · [训练与评测](general/README.md) · [下一步与验收](TASKS.md)
 
@@ -29,7 +29,7 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 bash build-cursor.sh --modern --check && bash build/安装小鹤.command
 ```
 
-- **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.2.12 · 现代中文 + 半码 + 成语诗文」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
+- **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.2.12 · 现代中文 + 半码 + 常用词 + 成语诗文」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
 - **更新**时直接用同一条命令。小鹤正在使用时，安装器会自动切到已启用的系统「简体双拼」，退出旧进程，备份并替换程序，再切回小鹤。切换或退出失败时保留原安装。已在用其他输入源，或更新期间改选了其他输入源，安装器会保留该选择。
 - 内容相同且已经启用时跳过安装。换版的备份在 `~/Library/Application Support/FlypyLab/previous.*/old.bundle`，具体路径见安装输出。
 
@@ -45,7 +45,7 @@ bash build-cursor.sh --check && open build/小鹤前文试打.app
 
 ## 选词与按键
 
-**整句和半码**　每次最多转换 24 个音节。最后一个字可以只打首键，例如 `wom` 可以对应「我们」「我妈」「我妹」等。光标左侧的文字和本次已经选好的字共同构成前文，最多取末尾八个连续的已知汉字。
+**整句和半码**　可以一次打完很长的句子再上屏，单次约 240 字以内都能转换。最后一个字可以只打首键，例如 `wom` 可以对应「我们」「我妈」「我妹」等。光标左侧的文字和本次已经选好的字共同构成前文，最多取末尾八个连续的已知汉字。
 
 **先选确定的部分**　整句排第一，后面给出可单选的前缀。候选从长到短排，单字之前最多三个多字候选，只放把握足够、又不与更长候选重复的。单字开始后不再出现更长的候选，全部摊开供逐字选。原始字母不占候选位，按回车即可上屏。比如在「这些」后输入 `dsxihcwuhjyi`，选「东西」只消耗 `dsxi`，再按「这些东西」的前文转换 `hcwuhjyi`。直接按空格仍确认高亮项。
 
@@ -62,7 +62,7 @@ bash build-cursor.sh --check && open build/小鹤前文试打.app
 | Page Up / Page Down | 展开后按页移动 |
 | 退格 | 已分段选字时恢复整串按键，否则删掉末键 |
 | Esc | 展开时先收起，收起时取消组字 |
-| 回车 | 提交已选汉字和剩余原始按键，保留英文大小写 |
+| 回车 | 提交已选汉字和剩余原始按键，保留英文大小写。剩余按键是 2–24 个字母时，[记为英文词](#个人词库与日志) |
 
 输入法菜单可按应用选择系统候选窗或自绘配色。[单行](results/cursor-row.png)和[展开](results/cursor-expanded.png)的排版示例来自自绘窗口。未组字时 Tab 交给当前应用。中英文切换由 macOS 的 [Caps Lock 设置](https://support.apple.com/zh-cn/guide/chinese-input-method/cim119a8d473/mac)控制。
 
@@ -79,10 +79,11 @@ bash build-cursor.sh --check && open build/小鹤前文试打.app
 
 要教会小鹤一个名字或术语，在**同一次组字**里打完双拼，再点选整词、按数字选词，或逐字选完。移动到其他候选后确认也算主动选择。学习范围为 2–12 个汉字。重复选择会增加权重，加分随时间减弱，选一次不保证排第一。
 
+- **英文词**　用回车上屏的字母会记进同一个词库，下次剩余按键与它完全相同时成为候选，不分大小写匹配，按记住的写法上屏。按键能读成中文时，它排在中文首选之后，读不成时排第一。切换窗口或输入源时自动上屏的字母不学。
 - 直接空格或标点接受首选不加分。只主动选了前缀、后半段直接空格时，只学前缀。分开上屏的文字不会自动拼成词。
 - 上屏后两秒内紧接着退格可撤销本次学习，也可在菜单里「忘记最近学习的……」。个人词库只保存按键、文字、权重和更新时间。
 - 独立试打和离线回放不读取系统个人词库。试打和混输对照分别写入 `Feedback/trial.jsonl` 和 `Feedback/comparison.jsonl`，各有记录开关。
-- 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](general/README.md#本机输入回放)。
+- 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志，回车提交的字母只进个人词库。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](general/README.md#本机输入回放)。
 
 ## 输入源排查
 
@@ -110,11 +111,12 @@ Git 中的 `checkpoints/` 只带 `social-v1` 和 `cursor-v2`。要复用现有�
 
 | 用途 | 相对于 `flytype/` 的文件 |
 |---|---|
-| 主模型 | `private/cursor-modern/config.json`、`private/cursor-modern/encoder.safetensors` |
+| 主模型 | `private/cursor-modern-mean-pairs/config.json`、`private/cursor-modern-mean-pairs/encoder.safetensors` |
 | 对照字表 | `private/cursor-balanced/config.json`，用于检查解码器和主模型兼容性 |
 | 联合解码器 | `private/lattice-half/config.json`、`private/lattice-half/edges.npz` |
 | 公开词句 | `private/scale-data/phrase-prior.tsv` |
-| 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/idiom/idiom-LICENSE`、`data/corpus/sources/poetry/poetry-LICENSE` |
+| 常用词 | `private/scale-data/common-words.txt` |
+| 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/idiom/idiom-LICENSE`、`data/corpus/sources/poetry/poetry-LICENSE`、`data/corpus/sources/jieba/jieba-LICENSE` |
 
 然后按[当前模型安装说明](#使用当前模型)执行。仅有上述文件时，`--check` 会执行原生自检。要再跑 9,384 条公开输入的逐例对照，需同时准备 `data/corpus/lccc/test.tsv` 和 `data/corpus/tatoeba/aligned.tsv`。前一个文件存在时，构建脚本会自动尝试公开回放。
 

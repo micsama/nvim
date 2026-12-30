@@ -168,6 +168,12 @@ final class FeedbackSession {
         query: keys.lowercased(), text: entry.text, rank: rank, top: top.map(\.text),
         action: action, beforePersonal: baseline, scores: scored, selectedScore: entry.score))
   }
+  /// Letters committed unchanged teach a Latin word. They never enter the log.
+  func literal(_ text: String) {
+    let change = learningRevision == personal?.revision ? personal?.learnWord(text) : nil
+    reset()
+    last = (nil, change, ProcessInfo.processInfo.systemUptime)
+  }
   func finish(_ text: String, action: String) {
     guard !skip, !picks.isEmpty, picks.map(\.text).joined() == text else {
       reset()

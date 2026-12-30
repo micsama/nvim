@@ -53,8 +53,8 @@ final class PersonalLexicon {
     func add(_ code: String, _ weight: Double) {
       guard let rows = terms[code] else { return }
       for term in rows {
-        let value = weight * min(3.2, 1.05 * log2(1 + term.decayed(at: now)))
-        if value >= 0.05 {
+        let value = weight * Self.value(term, at: now)
+        if value >= 0.05 && term.text.first?.isIdeograph == true {
           result[term.text] = max(result[term.text] ?? 0, Float(value))
         }
       }
@@ -69,16 +69,39 @@ final class PersonalLexicon {
     return result
   }
 
+  private static func value(_ term: Term, at now: Date) -> Double {
+    min(3.2, 1.05 * log2(1 + term.decayed(at: now)))
+  }
+
+  /// The Latin word typed with exactly these letters, in the spelling used most.
+  func word(_ keys: String, at now: Date = Date()) -> String? {
+    guard enabled, !failed, let rows = terms[keys.lowercased()] else { return nil }
+    return rows.filter { $0.text.first?.isASCII == true && Self.value($0, at: now) >= 0.05 }
+      .max { $0.decayed(at: now) < $1.decayed(at: now) }?.text
+  }
+
+  /// Letters the user committed as they are. Case is kept, the key is lowercase.
+  func learnWord(_ text: String, at now: Date = Date()) -> Change? {
+    guard enabled, !failed, (2...24).contains(text.utf8.count),
+      text.lowercased().utf8.allSatisfy({ (97...122).contains($0) })
+    else { return nil }
+    return add(text, keys: text.lowercased(), amount: 1, at: now)
+  }
+
   @discardableResult
   func learn(_ text: String, keys: String, choices: Int = 1, at now: Date = Date()) -> Change? {
     guard enabled, !failed, (2...12).contains(text.count), text.allSatisfy({ $0.isIdeograph }),
       (keys.utf8.count + 1) / 2 == text.count, keys.utf8.allSatisfy({ (97...122).contains($0) })
     else { return nil }
+    return add(text, keys: keys, amount: Double(min(3, choices)), at: now)
+  }
+
+  private func add(_ text: String, keys: String, amount: Double, at now: Date) -> Change {
     let old = terms[keys]
     var rows = old ?? []
-    let amount = rows.first { $0.text == text }?.decayed(at: now) ?? 0
+    let current = rows.first { $0.text == text }?.decayed(at: now) ?? 0
     rows.removeAll { $0.text == text }
-    rows.append(Term(text: text, strength: min(12, amount + Double(min(3, choices))), updated: now))
+    rows.append(Term(text: text, strength: min(12, current + amount), updated: now))
     terms[keys] = rows
     serial += 1
     save()

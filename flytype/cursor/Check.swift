@@ -188,6 +188,60 @@ import Foundation
     e.clear()
     print("PASS  caret, selected and mixed prefixes give the same candidates")
   }
+  static func checkWords(_ e: CursorEngine, _ store: PersonalLexicon, folder: URL,
+                         type: (String, String) -> Void) throws {
+    func row(_ keys: String, left: String = "") -> [String] {
+      type(keys, left)
+      return e.frame.items.map(\.text)
+    }
+    func enter(_ keys: String) {
+      type(keys, "")
+      smokeCheck(e.handle("return").text == keys, "Return changed the letters")
+    }
+    // Letters that cannot be read as Chinese: the word takes their place.
+    smokeCheck(row("github").first == "github")
+    enter("GitHub")
+    smokeCheck(row("github").first == "GitHub" && row("github").filter { $0.lowercased() == "github" }.count == 1)
+    smokeCheck(e.handle("space").text == "GitHub")
+    // Letters that also read as Chinese: every Chinese candidate keeps its order.
+    for keys in ["code", "vue", "me"] {
+      let before = row(keys)
+      enter(keys)
+      let after = row(keys)
+      print("word", keys, after.prefix(5))
+      smokeCheck(after[1] == keys && after.first == before.first, "word took over Chinese")
+      smokeCheck(before.starts(with: after.filter { $0 != keys }))
+      smokeCheck(store.bonuses(keys).isEmpty, "word reached the decoder")
+      smokeCheck(e.select(1).text == keys)
+      type("", "")
+    }
+    // After a chosen part, only the remaining letters are the word.
+    type("wogithub", "")
+    guard let us = e.frame.items.firstIndex(where: { $0.text == "我" }) else {
+      smokeFailure("no character before a word")
+    }
+    smokeCheck(e.select(us).text.isEmpty && e.frame.items[0].text == "GitHub")
+    smokeCheck(e.handle("space").text == "我GitHub")
+    // Immediate Backspace withdraws it. Other endings teach nothing.
+    enter("docker")
+    _ = e.handle("backspace")
+    smokeCheck(store.word("docker") == nil)
+    type("docker", "")
+    _ = e.handle("commit")
+    enter("x")
+    smokeCheck(store.word("docker") == nil && store.word("x") == nil)
+    store.enabled = false
+    enter("docker")
+    smokeCheck(store.word("github") == nil)
+    store.enabled = true
+    smokeCheck(store.word("docker") == nil && store.word("github") == "GitHub")
+    store.flush()
+    smokeCheck(PersonalLexicon(folder: folder).word("github") == "GitHub")
+    for word in ["GitHub", "code", "vue", "me"] { store.forget(word, keys: word.lowercased()) }
+    smokeCheck(store.latest == nil)
+    print("PASS  Return teaches words, Chinese order, partial choice, undo, focus change and pause")
+  }
+
   static func checkPersonal(_ root: URL) throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let log = FeedbackLog(folder: dir, name: "fixture")
@@ -217,12 +271,14 @@ import Foundation
     type("nihc")
     _ = e.handle(",")
     type("nihc")
-    _ = e.handle("return")
+    smokeCheck(e.handle("commit").text == "nihc")
     type("ifyuts")
     pick("陈")
     _ = e.handle("backspace")
     _ = e.handle("escape")
     smokeCheck(store.latest == nil, "learned from default, literal or cancelled input")
+
+    try checkWords(e, store, folder: dir, type: type)
 
     if e.currentModel.hasSuffix("-phrases") {
       for keys in ["dsxihcwuhjyi", "dsxihcwuhjy"] {
@@ -290,7 +346,7 @@ import Foundation
       type("libd")
       smokeCheck(e.frame.items.first?.text == "礼拜", "one choice pinned")
       smokeCheck(raw != nil && e.frame.items[1].score?.raw == raw)
-      type("libd", left: "诗人")
+      type("libd", left: "唐代诗人")
       smokeCheck(e.frame.items.first?.text == "李白", "small margin")
       type("libd")
       pick("李白")
@@ -306,6 +362,20 @@ import Foundation
       _ = e.handle("backspace")
       smokeCheck(abs(store.bonuses("libd")["李白"]! - bonus) < 0.001, "undo latest boost")
     }
+    // Among near homophones, dictionary words come before chance pairs.
+    type("uixn")
+    let row = e.frame.items.map(\.text)
+    smokeCheck(row.first == "失效" && row.contains("时效"), "common words")
+    smokeCheck(e.frame.items[0].score!.common > 0 && e.handle("escape").text.isEmpty)
+    // Sentences that differ only at the end leave room for their shared prefix.
+    type("fuhcvuyi")
+    smokeCheck(e.frame.items.prefix(3).map(\.text).last == "符号", "shared prefix")
+    smokeCheck(e.handle("escape").text.isEmpty)
+    // Far beyond the 24 syllables seen in training.
+    let long = String(repeating: "jbtmtmqihfhc", count: 10)
+    type(long)
+    smokeCheck(e.frame.items[0].text == String(repeating: "今天天气很好", count: 10), "long input")
+    smokeCheck(e.frame.items[0].engineIndex == long.count && e.handle("escape").text.isEmpty)
     store.enabled = false
     type("ifyuts")
     pick("陈")

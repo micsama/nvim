@@ -43,7 +43,7 @@ def replay(resources, keys, left, target):
                               text=True, capture_output=True, check=True)
         return [json.loads(line) for line in proc.stdout.splitlines()]
 
-    result = {"model": cfg["checkpoint"], "cases": []}
+    result = {"model": cfg["checkpoint"], "encoder": cfg.get("encoder"), "cases": []}
     for ctx, first, scored in zip(contexts, run("--predict"), run("--scores"), strict=True):
         whole = [c for c in scored if not c["score"].get("boundary")
                  and len(c["text"]) == (len(keys)+1)//2]
@@ -129,12 +129,17 @@ def main():
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
         result["unavailable"] = str(exc)
     if args.target and not result["wrongKeys"]:
-        for name in ("balanced", "modern"):
+        current = result.get("replay", {}).get("encoder")
+        names = ["balanced", "modern"]
+        if current and current.startswith("cursor-modern-"):
+            names.append(current.removeprefix("cursor-"))
+        for name in names:
             folder = OUT.parent / ("cursor-" + name)
             if not (folder / "encoder.safetensors").is_file():
                 continue
             try:
-                result[f"local{name.title()}Ranks"] = encoder_ranks(keys, result["left"], args.target, folder)
+                label = name.title().replace("-", "")
+                result[f"local{label}Ranks"] = encoder_ranks(keys, result["left"], args.target, folder)
             except (OSError, ValueError, ImportError) as exc:
                 result.setdefault("ranksUnavailable", {})[name] = str(exc)
     if args.note:

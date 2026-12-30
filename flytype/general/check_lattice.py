@@ -3,9 +3,19 @@ from itertools import product
 
 import numpy as np
 from general.lattice import decode, decode_refined, ranked
+from general.common_words import bonus
 
 
 def check():
+    assert bonus("甲乙丙丁", {"甲乙", "乙丙丁"}) == 1.2
+    assert bonus("甲乙丙丁", {"甲乙", "乙丙", "丙丁"}) == 1.2
+    assert bonus("甲乙丙丁", {"乙丙"}) == .6
+    # The fourth path can win after reranking. An unseen common word cannot enter.
+    nodes = [("甲", np.zeros(1), 0), ("乙丙丁戊", np.array([0., -.1, -.2, -.3]), 1)]
+    factors = [np.zeros((5, 1))]*2
+    assert ranked(nodes, factors, None, 3) == ["甲乙", "甲丙", "甲丁"]
+    assert ranked(nodes, factors, None, 3, words={"甲戊", "甲己"}) == ["甲戊", "甲乙", "甲丙"]
+    assert ranked(nodes, factors, None, 3, words={"甲戊"}, phrases=[("甲丁", 1.)])[0] == "甲丁"
     rng = np.random.default_rng(17)
     for n in range(1, 7):
         states = rng.normal(size=(n, 5))

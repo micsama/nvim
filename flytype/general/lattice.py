@@ -2,6 +2,7 @@
 import json
 import numpy as np
 from general.eval import Predictor, ROOT
+from general.common_words import bonus
 
 K = 8
 RANK = 32
@@ -17,11 +18,13 @@ def blend_context(model, keys, left, raw, states):
             w*states + (1-w)*h)
 
 
-def ranked(scores, factors, states, limit, *, phrases=(), contextual=False):
+def ranked(scores, factors, states, limit, *, phrases=(), contextual=False, words=None):
     """Keep the best prefixes ending at each reading, merging polyphones last."""
     left, right, *gate = factors
     if gate:
         gates = 1 + np.tanh(states[:-1] @ gate[0] + states[1:] @ gate[1])
+    # Word bonuses apply after the same three paths per reading as in the app.
+    width = 3 if words else limit
     active = []
     for i, (chars, logits, offset) in enumerate(scores):
         order = np.argsort(-logits, kind="stable")[:K]
@@ -37,14 +40,14 @@ def ranked(scores, factors, states, limit, *, phrases=(), contextual=False):
                            for row, pool in enumerate(active) for value, text in pool]
                 options.sort(key=lambda item: -item[0])
                 new.append([(value + float(logits[j]), text + chars[j])
-                            for value, text in options[:limit]])
+                            for value, text in options[:width]])
             active = new
         prev = ids
     raw = {}
     for pool in active:
         for score, text in pool:
             raw[text] = max(raw.get(text, -np.inf), score)
-    if not phrases:
+    if not phrases and not words:
         return sorted(raw, key=raw.get, reverse=True)[:limit]
     # A whole phrase can be outside the beam. Score it with exactly the same
     # unaries and transitions. The last initial may cover multiple readings.
@@ -72,7 +75,8 @@ def ranked(scores, factors, states, limit, *, phrases=(), contextual=False):
     def value(text):
         gap = float(raw[text] - best)
         base = gap / np.sqrt(1 + (gap/span)**2) if np.isfinite(gap) else -span
-        return base + weights.get(text, 0.), raw[text]
+        common = bonus(text, words) if words else 0.
+        return base + weights.get(text, 0.) + common, raw[text]
     return sorted(raw, key=value, reverse=True)[:limit]
 
 

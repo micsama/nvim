@@ -30,7 +30,8 @@ def masses(nodes, factors, states, text):
     # initial may represent more than one reading of the selected character.
     for i in reversed(range(len(edges))):
         unary[i] += np.logaddexp.reduce(edges[i] + unary[i+1], axis=1)
-    prob = 1.
+    partition = np.logaddexp.reduce(unary[0])
+    prob, result = 1., []
     j = None
     for i, ch in enumerate(text):
         if ch not in chars[i]:
@@ -38,8 +39,9 @@ def masses(nodes, factors, states, text):
         logits = unary[i] + (edges[i-1][j] if j is not None else 0.)
         probs = np.exp(logits - np.logaddexp.reduce(logits))
         prob *= sum(p for c, p in zip(chars[i], probs) if c == ch)
-        yield prob
+        result.append(prob)
         j = chars[i].index(ch)
+    return partition, result
 
 
 def check(resources):
@@ -72,7 +74,18 @@ def check(resources):
         # Up to two prefixes, at a softer temperature.
         t = 1.5
         soft = [(c, v / t, o) for c, v, o in nodes]
-        p = list(masses(soft, (factors[0] / t, *factors[1:]), h, first))
+        partition, p = masses(soft, (factors[0] / t, *factors[1:]), h, first)
+        # Phrase and common-word bonuses reweight complete sentences.
+        # Paths that are not listed are assumed to earn the average bonus.
+        known = [(r["text"], np.exp(r["score"]["raw"] / t - partition),
+                  r["score"]["phrase"] + r["score"]["common"]) for r in items
+                 if r["score"].get("raw") is not None and not r["score"].get("boundary")]
+        typical = sum(q * b for _, q, b in known) / sum(q for _, q, _ in known)
+        extra = {text: q * np.expm1((b - typical) / t) for text, q, b in known}
+        total = 1 + sum(extra.values())
+        for i in range(len(p)):
+            p[i] = (p[i] + sum(v for text, v in extra.items() if text.startswith(first[:i+1]))) / total
+            p[i] = min(p[i], p[i-1] if i else 1.)
         lengths = [len(r["text"]) for r in matches]
         assert len(lengths) <= 2 and lengths == sorted(set(lengths), reverse=True)
         longer = 0.
