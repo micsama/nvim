@@ -1,7 +1,7 @@
 """Check input/label separation at all stopping positions on a short fixture."""
 
 import numpy as np
-from general.windows import Windows
+from general.windows import Windows, word_breaker, word_start
 
 
 def main():
@@ -31,6 +31,7 @@ def main():
     assert len(seen) == 20 and w.letters[1] == w.letters[2]
     print("PASS  20 cursor / stop-key combinations, left labels masked, future hidden")
     check_sliding(w, data)
+    check_words(w, data)
     pairs = w.paired_tails(data, np.random.default_rng(17), 100)
     choices = w.lattice_choices()
     full, half = np.split(pairs, 2)
@@ -65,6 +66,56 @@ def main():
         assert np.all(a[1, cut:end] >= 0)
     assert cuts == {0, 1, 2}
     print("PASS  fixed Han masked for full and partial keys, two or more live syllables")
+
+
+def check_words(w, data):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "words.txt"
+        path.write_text("拟好 80 n\n拿你 50 n\n拟好拿 2 n\n")
+        segment = word_breaker(path)
+    assert segment("拟好拿你") == [0, 2, 4]
+    assert segment("你拟好") == [0, 1, 3]
+    assert word_start([0, 2, 4], 1, 2) == 2
+    # An odd length has to stop inside a word. The beginning still aligns.
+    assert word_start([0, 2, 4], 1, 3) == 0
+    before = w.sliding(data, np.random.default_rng(17), 8)
+    after = w.sliding(data, np.random.default_rng(17), 8, segment=segment)
+    assert np.array_equal((before[:, 1] >= 0).sum(1), (after[:, 1] >= 0).sum(1))
+    def partial(rows):
+        ids = rows[:, 0]
+        return ((w.n <= ids) & (ids < w.n + len(w.initials))).any(1)
+    assert np.array_equal(partial(before), partial(after))
+    pairs = w.sliding(data, np.random.default_rng(17), 8, segment=segment, paired=True)
+    assert np.array_equal(pairs[::2], after)
+    is_half = partial(pairs)
+    assert np.all(is_half[::2] != is_half[1::2])
+    full, half = pairs[~is_half], pairs[is_half]
+    row = np.arange(len(full))
+    last = (full[:, 0] != 0).sum(1) - 1
+    codes = full[row, 0, last]
+    assert np.any(full[:, 0] >= w.n + len(w.initials)) and np.any(last == 0)
+    assert np.array_equal(half[row, 0, last], w.letters[codes])
+    assert np.array_equal(half[row, 1, last], w.allowed[codes, full[row, 1, last]])
+    half[row, :, last] = full[row, :, last]
+    assert np.array_equal(full, half)
+    print("PASS  paired encoder windows keep context, labels, padding and original sample")
+    for ids, labels in after:
+        live = np.flatnonzero(labels >= 0)
+        codes, y = ids[live], labels[live]
+        half = codes[-1] >= w.n
+        if half:
+            assert w.mask[codes[-1] - w.n, y[-1]]
+        full = len(live) - int(half)
+        y[:full] = w.allowed[codes[:full], y[:full]]
+        target = "".join("你拟拿好"[j] for j in y)
+        assert target in ("拟", "拿", "拟好", "拿你", "拟好拿", "拟好拿你")
+        if live[0]:
+            assert target.startswith("拿") and live[0] == 2
+        assert not ids[live[-1]+1:].any()
+    print("PASS  word starts, incomplete last words, masked context and fixed target lengths")
 
 
 def check_sliding(w, data):

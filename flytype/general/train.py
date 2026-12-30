@@ -20,8 +20,9 @@ ADAPT = ("adapt-control", "adapt-community")
 BALANCED = ("balanced", "balanced-large")
 LIBRARY = ("library", "library-control")
 SCALE = ("scale", *LIBRARY)
-CHUNKED = (*SCALE, "modern")
-GLOBAL = ("global-small", "global-large", "modern", *SCALE, *BALANCED, *ADAPT)
+MODERN = ("modern", "modern-words", "modern-pairs")
+CHUNKED = (*SCALE, *MODERN)
+GLOBAL = ("global-small", "global-large", *CHUNKED, *BALANCED, *ADAPT)
 
 
 def codes(key):
@@ -78,7 +79,8 @@ class ContextEncoder(Encoder):
         return self.head(self.states(x,drop))
 
 
-def dataset(social=False, personal=False, cursor=False, trial=False, expanded=False, core=None):
+def dataset(social=False, personal=False, cursor=False, trial=False, expanded=False, core=None,
+            lccc_indices=None):
     groups = defaultdict(list)
     for line in (BASE / "aligned.tsv").read_text().splitlines():
         g, k, t, *_ = line.split("\t")
@@ -90,6 +92,8 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
         for line in (source / "social.tsv").read_text().splitlines():
             split, k, t, *_ = line.split("\t")
             if split == "train":
+                if lccc_indices is not None:
+                    lccc_indices.append(len(groups["train"]))
                 groups["train"].append((k, t))
         for split in ("dev", "test"):
             for line in (source / (split + ".tsv")).read_text().splitlines():
@@ -115,12 +119,14 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
         files = ["extra.tsv"] if expanded is True else ["extra.tsv", "more.tsv"]
         if expanded in (*BALANCED, *ADAPT, *CHUNKED):
             files.append("balanced.tsv")
-        if expanded == "modern":
+        if expanded in MODERN:
             files.append("modern.tsv")
         if core is not None:
             core.extend(range(len(groups["train"])))
         for line in chain.from_iterable((BASE.parent / name).open() for name in files):
             source, k, t = line.rstrip().split("\t")
+            if lccc_indices is not None and source == "lccc":
+                lccc_indices.append(len(groups["train"]))
             if core is not None and source in {"mdn","dulemon","idiom","crosswoz","THUOCL_poem","THUOCL_IT"}:
                 core.append(len(groups["train"]))
             groups["train"].append((k, t))
@@ -204,6 +210,7 @@ def adaptation(train, cfg, variant):
 
 
 def train(social=False, personal=False, cursor=False, trial=False, expanded=False):
+    paired = expanded == "modern-pairs"
     folder = OUT.with_name("social-v1") if social else OUT
     report = "social-training.json" if social else "general-training.json"
     if personal:
@@ -227,8 +234,9 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
             cfg["transformer"]=dict(width=width,layers=4,heads=width//64,ffn=3*width)
             base = ROOT / "private" / {
                 "balanced": "cursor-global-small", "balanced-large": "cursor-global-large",
-                "modern": "cursor-balanced",
             }.get(expanded, "cursor-wide")
+            if expanded in MODERN:
+                base = ROOT / "private/cursor-balanced"
             if expanded in SCALE:
                 from general.scale import blocks
                 base = ROOT / "private/cursor-balanced"
@@ -323,7 +331,8 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         for maxlen in ((4, 8, 12, 16, 24) if expanded in SCALE else (8, 12, 16, 24)):
             bucket = data[(length > lo) & (length <= maxlen)]
             lo = maxlen
-            batch_size = 256 if expanded in SCALE and maxlen <= 8 else 128
+            # Keep the same 128 source spans per optimizer step in both word runs.
+            batch_size = 256 if paired or (expanded in SCALE and maxlen <= 8) else 128
             for i in range(0, len(bucket), batch_size):
                 # Keep all non-padding positions including unknown dev keys.
                 yield mx.array(bucket[i : i + batch_size, :, :maxlen])
@@ -345,7 +354,8 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
     )
     if cursor:
         meta.update(
-            warm_start="cursor-v2" if expanded else "social-v1", dev_rows=len(dev), windows_per_epoch=len(train)
+            warm_start="cursor-v2" if expanded else "social-v1", dev_rows=len(dev),
+            windows_per_epoch=len(train) * (2 if paired else 1)
         )
     if "transformer" in cfg:
         meta.update(warm_start=base.name, transformer=cfg["transformer"])
@@ -386,11 +396,16 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
             from general.scale import epoch_chunks
             opt.learning_rate = [4e-5, 3e-5][epoch]
             chunks = epoch_chunks(train, extra, windows, rng, sum(DILATIONS), epoch)
-        elif expanded == "modern":
+        elif expanded in MODERN:
             # Cover the original and additional public rows once at a low learning rate.
             opt.learning_rate = 4e-5
             rng.shuffle(train)
-            chunks = (windows.sliding(train[i:i+65536], rng, sum(DILATIONS))
+            segment = None
+            if expanded != "modern":
+                from general.windows import word_breaker
+                segment = word_breaker(BASE.parent / "sources/jieba/jieba-dict.txt")
+            chunks = (windows.sliding(train[i:i+65536], rng, sum(DILATIONS), segment=segment,
+                                      paired=paired)
                       for i in range(0, len(train), 65536))
         elif cursor:
             batch_data = windows.sample(train, rng)

@@ -1,6 +1,46 @@
-"""Random cursor and stopping key. Only committed text is visible as Han."""
+"""Training windows. Only committed text is visible as Han."""
 
+import math
 import numpy as np
+
+
+def word_breaker(path):
+    """Highest-probability segmentation using the local jieba unigram counts."""
+    with path.open() as f:
+        counts = {word: int(count) for word, count, _ in map(str.split, f)}
+    total = sum(counts.values())
+    costs = {word: math.log(total / count) for word, count in counts.items()}
+    unknown = math.log(total)
+    # Keep prefixes so each lookup stops as soon as no longer word can match.
+    for word in counts:
+        for end in range(2, len(word)):
+            costs.setdefault(word[:end], math.inf)
+
+    def boundaries(text):
+        n = len(text)
+        best = [0.] * (n + 1)
+        next_cut = list(range(1, n + 1))
+        for i in reversed(range(n)):
+            best[i] = costs.get(text[i], unknown) + best[i+1]
+            for j in range(i+2, n+1):
+                cost = costs.get(text[i:j])
+                if cost is None:
+                    break
+                if cost + best[j] < best[i]:
+                    best[i], next_cut[i] = cost + best[j], j
+        cuts = [0]
+        while cuts[-1] < n:
+            cuts.append(next_cut[cuts[-1]])
+        return cuts
+
+    return boundaries
+
+
+def word_start(cuts, start, size):
+    """Prefer whole words, allowing an unfinished last word while typing."""
+    # When two spans are equally close, keep more of the user's preceding text.
+    return min((i for i in reversed(cuts) if i + size <= cuts[-1]),
+               key=lambda i: (i + size not in cuts, abs(i - start)))
 
 
 class Windows:
@@ -42,8 +82,9 @@ class Windows:
         target[tail] = self.allowed[ids[tail], y[tail]]
         return np.stack([x, target], 1)
 
-    def sliding(self, data, rng, context_limit, *, whole=False, half_rate=.4):
-        """One window per row, no row subsampling. Encode only visible Han and keys."""
+    def sliding(self, data, rng, context_limit, *, whole=False, half_rate=.4,
+                segment=None, paired=False):
+        """One span per row. Paired mode emits both full and partial inputs."""
         ids, y = data[:, 0], data[:, 1]
         lengths = (ids != 0).sum(1)
         if whole:
@@ -55,6 +96,14 @@ class Windows:
             size = np.where(mix < .25, lengths,
                             np.where(mix < .8, short, rng.integers(1, lengths + 1)))
         start = rng.integers(lengths - size + 1)
+        if segment is not None:
+            # Only move the window. Keep the original character-to-key alignment.
+            offset = self.n + len(self.initials)
+            for i in np.flatnonzero(size < lengths):
+                n = lengths[i]
+                chars = self.context[ids[i, :n], y[i, :n]] - offset
+                text = "".join(self.chars[j] for j in chars)
+                start[i] = word_start(segment(text), int(start[i]), int(size[i]))
         left = np.where(rng.random(len(ids)) < .5, 0, np.minimum(start, context_limit))
         pos = np.arange(ids.shape[1])[None, :]
         index = np.minimum(start[:, None] - left[:, None] + pos, ids.shape[1] - 1)
@@ -66,7 +115,14 @@ class Windows:
         codes[pos >= end[:, None]] = 0
         target[prefix | (pos >= end[:, None])] = -1
         half = rng.random(len(ids)) < half_rate
-        tail = (np.flatnonzero(half), end[half] - 1)
+        if paired:
+            # The first row of each pair reproduces the unpaired experiment.
+            # The second has the opposite ending, with exactly the same context.
+            codes = codes.repeat(2, axis=0)
+            target = target.repeat(2, axis=0)
+            tail = (2 * np.arange(len(ids)) + ~half, end - 1)
+        else:
+            tail = (np.flatnonzero(half), end[half] - 1)
         target[tail] = self.allowed[codes[tail], target[tail]]
         codes[tail] = self.letters[codes[tail]]
         return np.stack([codes, target], axis=1).astype(np.int32, copy=False)
