@@ -1,0 +1,250 @@
+import Foundation
+
+/// One beam per consumed key offset. Only text states survive a changed key.
+final class CursorModel {
+  let checkpoint = "transduce-adapt"
+  let contextLength = 32
+  let readings: [String: String]
+  private let weights: Data
+  private let ids: [Character: Int32]
+  private let tokens: [String]
+  private let choices: [String: [Int32]]
+  private let english: [String: Float]
+  private let state: OpaquePointer
+  private var previous: [String: Int32] = [:]
+  private var context: [Int32] = []
+  private var bank = 33
+
+  private struct Config: Decodable {
+    let tokens: [String]
+    let readings: [String: String]
+    let english: [String: Float]
+  }
+  struct Prediction {
+    var sentences: [Entry] = []
+    var first: [Entry] = []
+    var leading: [Entry] = []
+  }
+  private struct Path {
+    var text = ""
+    var parent: Int32 = -1
+    var token: Int32 = 0
+    var score: Float = 0
+  }
+
+  init(at root: URL) throws {
+    let decoder = JSONDecoder()
+    let cfg = try decoder.decode(Config.self, from: Data(contentsOf: root.appendingPathComponent("joint.json")))
+    tokens = cfg.tokens
+    english = cfg.english
+    let dict = Dictionary(uniqueKeysWithValues: cfg.tokens.enumerated().dropFirst(3).map {
+      (Character($0.element), Int32($0.offset))
+    })
+    ids = dict
+    choices = cfg.readings.mapValues { [0] + $0.compactMap { dict[$0] } }
+    readings = try decoder.decode([String: String].self,
+      from: Data(contentsOf: root.appendingPathComponent("readings.json")))
+    weights = try Data(contentsOf: root.appendingPathComponent("joint.bin"), options: .mappedIfSafe)
+    guard weights.count == joint_bytes(), tokens.count == 7995, let buffer = joint_create()
+    else { throw CocoaError(.fileReadCorruptFile) }
+    state = buffer
+  }
+
+  deinit { joint_destroy(state) }
+
+  func reset() {
+    previous.removeAll(keepingCapacity: true)
+    context = []
+    joint_reset(state)
+  }
+
+  // Feedback retains only contiguous Chinese context, never English strings.
+  func modelContext(_ left: String) -> String {
+    String(left.suffix(8).reversed().prefix { $0.isIdeograph }.reversed())
+  }
+
+  func knows(_ raw: String) -> Bool { english[raw.lowercased()] != nil }
+
+  private func hints(_ raw: [UInt8], start: Int) -> [Float] {
+    var features = [Float](repeating: 0, count: 5*(start+raw.count))
+    for i in raw.indices {
+      let end = min(raw.count, i+24)
+      if end-i < 3 { break }
+      for stop in stride(from: end, through: i+3, by: -1) {
+        guard let freq = english[String(decoding: raw[i..<stop], as: UTF8.self)] else { continue }
+        let length = Float(stop-i)/8
+        for j in i..<stop {
+          let p = (start+j)*5
+          if length < features[p+1] || (length == features[p+1] && freq <= features[p+2]) { continue }
+          features[p] = Float(j-i)/8
+          features[p+1] = length
+          features[p+2] = freq
+          features[p+3] = j == i ? 1 : 0
+          features[p+4] = j == stop-1 ? 1 : 0
+        }
+        break
+      }
+    }
+    return features
+  }
+
+  func decode(_ raw: String, left: String, personal: [String: Float] = [:]) -> Prediction {
+    guard !raw.isEmpty else { return Prediction() }
+    // Leave a right margin on unusually long compositions. A chunk can
+    // end after a letter or a complete Han syllable, never halfway through it.
+    // Public Chinese windows contain up to 24 syllables. Beyond that,
+    // replay the last four syllables and condition on eight committed symbols.
+    if raw.utf8.count > 48 {
+      var rest = raw, committed = ""
+      var result = Prediction()
+      while rest.utf8.count > 48 {
+        let part = decode(String(rest.prefix(48)), left: String((left+committed).suffix(8)))
+        guard let best = part.sentences.first else { return Prediction() }
+        if committed.isEmpty { result.first = part.first }
+        var used = 0
+        for c in best.text {
+          used += c.isASCII ? 1 : 2
+          committed.append(c)
+          if used >= 40 { break }
+        }
+        rest.removeFirst(used)
+      }
+      result.sentences = decode(rest, left: String((left+committed).suffix(8))).sentences.map {
+        Entry(text: committed+$0.text, engineIndex: raw.count)
+      }
+      result.leading = Array(result.sentences.prefix(2))
+      return result
+    }
+    return weights.withUnsafeBytes { bytes in
+      infer(raw, left: left, personal: personal, data: bytes.baseAddress!)
+    }
+  }
+
+  private func infer(_ raw: String, left: String, personal: [String: Float],
+                     data: UnsafeRawPointer) -> Prediction {
+    let input = Array(raw.utf8)
+    let prefix = left.unicodeScalars.suffix(contextLength).map { ids[Character($0)] ?? 2 }
+    let history: [Int32] = [1] + prefix
+    let keys = raw.compactMap { ids[$0] }
+    guard keys.count == input.count else { return Prediction() }
+    let start = history.count
+    #if JOINT_PROFILE
+    let hintStart = KeyTiming.now()
+    #endif
+    let features = hints(Array(raw.lowercased().utf8), start: start)
+    #if JOINT_PROFILE
+    JointProfile.sample.hint += KeyTiming.ms(hintStart)
+    let encodeStart = KeyTiming.now()
+    #endif
+    guard joint_encode(state, data, Int32(start+keys.count), prefix + [1] + keys, features)
+    else { return Prediction() }
+    #if JOINT_PROFILE
+    JointProfile.sample.encoder += KeyTiming.ms(encodeStart)
+    #endif
+    if history != context {
+      previous.removeAll(keepingCapacity: true)
+      let parents = history.indices.map { Int32($0-1) }
+      #if JOINT_PROFILE
+      let prefillStart = KeyTiming.now()
+      #endif
+      guard joint_history(state, data, 0, Int32(start), history, parents,
+                          [Int32](repeating: -1, count: start)) else { return Prediction() }
+      #if JOINT_PROFILE
+      JointProfile.sample.history += KeyTiming.ms(prefillStart)
+      #endif
+      context = history
+    }
+    bank = bank == 33 ? 289 : 33
+    var fresh: [String: Int32] = [:]
+    var beams = [[Path]](repeating: [], count: input.count+1)
+    beams[0] = [Path()]
+    var result = Prediction()
+    for off in input.indices {
+      let at = start+off
+      let end = min(off+2, input.count)
+      let code = String(decoding: input[off..<end], as: UTF8.self)
+      let legal = choices[code] ?? [0]
+      let n = legal.count
+      let live = beams[off].sorted { $0.score > $1.score }.prefix(4)
+      let slot = Int32(bank + off*4)
+      let count = Int32(live.count)
+      let base: Int32
+      if off == 0 {
+        base = Int32(start-1)
+      } else {
+        base = slot
+        #if JOINT_PROFILE
+        let historyStart = KeyTiming.now()
+        #endif
+        guard joint_history(state, data, base, count, live.map(\.token), live.map(\.parent),
+                            live.map { previous[$0.text] ?? -1 }) else { return Prediction() }
+      #if JOINT_PROFILE
+        JointProfile.sample.history += KeyTiming.ms(historyStart)
+      #endif
+      }
+      var scores = [Float](repeating: 0, count: live.count*n)
+      #if JOINT_PROFILE
+      let scoreStart = KeyTiming.now()
+      #endif
+      guard joint_scores(state, data, Int32(at), keys[off], base, count, legal, Int32(n), &scores)
+      else { return Prediction() }
+      #if JOINT_PROFILE
+      JointProfile.sample.joint += KeyTiming.ms(scoreStart)
+      #endif
+      for (i, path) in live.enumerated() {
+        let node = base + Int32(i)
+        if off > 0 { fresh[path.text] = node }
+        let shift = i*n
+        beams[off+1].append(Path(text: path.text+tokens[Int(keys[off])], parent: node,
+                                  token: keys[off], score: path.score+scores[shift]))
+        let ranked = (1..<n).sorted { scores[shift+$0] > scores[shift+$1] }
+        if off == 0 {
+          result.first = ranked.map { Entry(text: tokens[Int(legal[$0])], engineIndex: end) }
+        }
+        for j in ranked.prefix(4) {
+          beams[end].append(Path(text: path.text+tokens[Int(legal[j])], parent: node,
+                                 token: legal[j], score: path.score+scores[shift+j]))
+        }
+      }
+    }
+    previous = fresh
+    let finals = beams[input.count].sorted { $0.score > $1.score }.prefix(4)
+    result.sentences = finals.map { path in
+      Entry(text: path.text, engineIndex: input.count,
+            score: CandidateScore(raw: path.score, base: path.score, personal: personal[path.text] ?? 0))
+    }
+    result.sentences.sort { $0.score!.precedes($1.score!) }
+    result.leading = Array(result.sentences.prefix(input.count > 4 ? 2 : 3))
+    // Keep a learned conversion accessible even when its path fell out of the beam.
+    if let learned = personal.filter({ item in !finals.contains { $0.text == item.key } })
+        .max(by: { $0.value < $1.value }) {
+      result.leading.insert(Entry(text: learned.key, engineIndex: input.count,
+        score: CandidateScore(raw: nil, base: finals.last!.score, personal: learned.value,
+                              personalOnly: true)), at: 1)
+    }
+    if let best = result.sentences.first, best.text.count > 2 {
+      // A prefix must end at a real output boundary. Use agreement across
+      // complete paths to select a useful cut, keeping Space on the full path.
+      let top = finals.first!.score
+      let total = finals.reduce(Float.zero) { $0 + expf($1.score-top) }
+      var used = 0, chosen: Entry?, gain: Float = 0
+      var text = ""
+      for c in best.text.dropLast() {
+        text.append(c)
+        used += c.isASCII ? 1 : 2
+        guard text.count >= 2, !c.isASCII, used < input.count else { continue }
+        let mass = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(text) ? expf($1.score-top) : 0) } / total
+        let next = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(best.text.prefix(text.count+1)) ? expf($1.score-top) : 0) } / total
+        let value = (mass-next)*Float(text.count)
+        if value > gain {
+          gain = value
+          let boundary = CandidateScore.Boundary(mass: mass, next: next, weakest: nil, continuation: nil)
+          chosen = Entry(text: text, engineIndex: used,
+                         score: CandidateScore(raw: nil, base: top, boundary: boundary))
+        }
+      }
+      if let chosen { result.leading.append(chosen) }
+    }
+    return result
+  }
+}

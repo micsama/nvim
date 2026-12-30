@@ -26,15 +26,23 @@ def recent():
 
 def mismatches(keys, word, table):
     """Use all readings of a character, including the union for a final initial."""
-    chunks = [keys[i:i+2] for i in range(0, len(keys), 2)]
-    if len(chunks) != len(word):
-        return "length"
-    return [i for i, (code, ch) in enumerate(zip(chunks, word), 1)
-            if not any(ch in chars for k, chars in table.items() if k.startswith(code))]
-
+    offset, wrong = 0, []
+    for i, ch in enumerate(word, 1):
+        if offset >= len(keys):
+            return "length"
+        if ch.isascii():
+            if ch != keys[offset]:
+                wrong.append(i)
+            offset += 1
+        else:
+            code = keys[offset:offset+2]
+            if not any(ch in chars for k, chars in table.items() if k.startswith(code)):
+                wrong.append(i)
+            offset += len(code)
+    return wrong if offset == len(keys) else "length"
 
 def replay(resources, keys, left, target):
-    cfg = json.loads((resources / "syllables.json").read_text())
+    cfg = json.loads((resources / "joint.json").read_text())
     contexts = [left, ""] if left else [""]
     queries = "".join(f"{ctx}\t{keys}\n" for ctx in contexts)
 
@@ -43,10 +51,10 @@ def replay(resources, keys, left, target):
                               text=True, capture_output=True, check=True)
         return [json.loads(line) for line in proc.stdout.splitlines()]
 
-    result = {"model": cfg["checkpoint"], "encoder": cfg.get("encoder"), "cases": []}
+    result = {"model": "transduce-adapt", "cases": [],
+              "englishExact": keys in cfg["english"]}
     for ctx, first, scored in zip(contexts, run("--predict"), run("--scores"), strict=True):
-        whole = [c for c in scored if not c["score"].get("boundary")
-                 and len(c["text"]) == (len(keys)+1)//2]
+        whole = [c for c in scored if not c["score"].get("boundary")]
         row = dict(left=ctx, firstRow=first, whole=[c["text"] for c in whole[:3]], count=len(whole))
         prefix = next((c for c in scored if c["score"].get("boundary")), None)
         if prefix:
@@ -58,23 +66,8 @@ def replay(resources, keys, left, target):
                 row["score"] = whole[rank-1]["score"]
         result["cases"].append(row)
     if target:
-        result["outsideModel"] = mismatches(keys, target, dict(cfg["table"]))
+        result["outsideModel"] = mismatches(keys, target, cfg["readings"])
     return result
-
-
-def encoder_ranks(keys, left, word, folder):
-    """Independent per-reading ranks before the CRF, using a local encoder."""
-    from general.eval import Predictor
-    from general.lattice import blend_context
-
-    net = Predictor(folder)
-    scores, states = net.features(keys, left)
-    if len(scores) != len(word):
-        return None
-    if left and left[-1] in net.context:
-        scores, _ = blend_context(net, keys, left, scores, states)
-    return [min((1 + int((values > values[i]).sum()) for i, c in enumerate(chars) if c == ch),
-                default=None) for ch, (chars, values) in zip(word, scores)]
 
 
 def emit(record):
@@ -128,20 +121,6 @@ def main():
         result["replay"] = replay(resources, keys, result["left"], args.target)
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
         result["unavailable"] = str(exc)
-    if args.target and not result["wrongKeys"]:
-        current = result.get("replay", {}).get("encoder")
-        names = ["balanced", "modern"]
-        if current and current.startswith("cursor-modern-"):
-            names.append(current.removeprefix("cursor-"))
-        for name in names:
-            folder = OUT.parent / ("cursor-" + name)
-            if not (folder / "encoder.safetensors").is_file():
-                continue
-            try:
-                label = name.title().replace("-", "")
-                result[f"local{label}Ranks"] = encoder_ranks(keys, result["left"], args.target, folder)
-            except (OSError, ValueError, ImportError) as exc:
-                result.setdefault("ranksUnavailable", {})[name] = str(exc)
     if args.note:
         os.umask(0o077)
         OUT.mkdir(parents=True, exist_ok=True)

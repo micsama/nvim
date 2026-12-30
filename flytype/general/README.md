@@ -1,10 +1,12 @@
 # 小鹤前文 · 训练与评测
 
-[端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](../results/scale.md)
+[端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](../results/scale.md) · [4 位量化对照](../results/quantization.md)
 
-以下命令在 `flytype/` 目录运行，先[准备环境](../README.md#准备环境)并激活 `.venv`。构建只生成应用，安装见[小鹤前文](../README.md#安装与更新)。
+以下命令在 `flytype/` 目录运行。Linux 训练见 [PyTorch CUDA 续训](#linux-或-wsl-续训)。Mac 上先[准备环境](../README.md#准备环境)并激活 `.venv`。构建只生成应用，安装见[小鹤前文](../README.md#安装与更新)。
 
 ## 训练与解码
+
+0.3.0 使用[联合模型](../results/transduce.md)。Mac 构建入口为 `bash build-cursor.sh --check`，会自动运行 `general.export_transducer`，权重和词表见[复用说明](../README.md#在另一台-mac-复用当前模型)。以下旧版编码器、CRF 与独立实验命令用于说明历史结果，不能用旧版模型资源替换当前应用的 joint.bin 和 joint.json。
 
 ### 前文与待转换按键
 
@@ -108,7 +110,7 @@ python -m general.lattice --gated
 python -m general.lattice --adapt half
 ```
 
-`wide` 从仓库中的 `cursor-v2` 按字码映射迁移。`global-small` 增加全局上下文，`balanced` 混入 V2EX、MDN 和诗文后续训三轮，每轮 1,003,662 条，按开发集损失选权重。解码器依次训练静态转移、动态门控和半码增强，最后一步续训两轮。
+`wide` 从本地的 `cursor-v2` 按字码映射迁移。`global-small` 增加全局上下文，`balanced` 混入 V2EX、MDN 和诗文后续训三轮，每轮 1,003,662 条，按开发集损失选权重。解码器依次训练静态转移、动态门控和半码增强，最后一步续训两轮。
 
 ### 整词统计对照
 
@@ -126,6 +128,8 @@ bash build-cursor.sh --phrases --check
 54,026 条精选记录中，三字及以上的成语、题名、名句和诗文按全码和末字半码分别统计，导出 104,304 个键串。每个收录答案有一次初始计数，再计入日常语料中的出现次数。其他同码写法合并计数，只影响权重。按 `log(1 + 次数)` 归一化，仅导出收录的词句和分值。个人反馈不进入统计表。
 
 ## 固定评测集 v1
+
+[200 条公开对话和技术片段的小样本回放](../results/dialogue.md)按输入长度比较正式版首行和乙方案原始候选。它只用开发集，可在更新模型后快速复测。
 
 [分组、查重和 0.2.12 基线](../results/benchmark-v1.md)。平时用开发集选参数，定版时才跑测试集，本机主动改选另算。公开样本和本机快照都在 `private/benchmark-v1/`。回放直接读整串候选，展示调整另外用 `--predict` 检查。
 
@@ -235,6 +239,24 @@ python -m general.validation daily --resources build/FlyCursor.app/Contents/Reso
 - 同一组内按前文和键串去重，多个复核答案都可接受。两版都关闭个人加分，报告首行第一和前三的命中、改善和退步。主动选择集中在旧版的难例，得分不能外推为日常准确率。
 - 用 `--misses` 在本机查看没进前三的输入，再用[错例工具](../BADCASE.md)复现。快照和原始记录均留在本机。
 
+## Linux 或 WSL 续训
+
+已有教材版权重时，可在带 NVIDIA GPU 的 Linux 上训练 `modern` 和 `modern-pairs`。从现有 Python 环境运行，需支持 BF16 的 CUDA 版 PyTorch、NumPy 和 safetensors。实测环境为 Python 3.12、PyTorch 2.13.0+cu132、RTX 5070。MLX 仍负责 Mac 上的完整训练流程，Linux 入口直接读取已处理的公开样本。
+
+两端使用相同源码。按相对路径复制 `private/cursor-balanced/{config.json,encoder.safetensors}`、下方两份清单所列的九份数据与 `data/corpus/sources/jieba/{jieba-dict.txt,jieba-LICENSE}`。保留来源清单，个人日志和用户词库留在原机。
+
+```sh
+set -e
+python -c 'import torch; print(torch.__version__, torch.cuda.get_device_name()); assert torch.cuda.is_bf16_supported()'
+(cd data/corpus && sha256sum -c ../training-books.sha256 ../training-modern.sha256)
+python -u -m general.train_cuda modern modern-pairs
+python -m general.average pairs
+```
+
+两个实验分别从同一份教材版权重开始。单独补跑时只给出缺少的实验名。每轮结束保存一次，轮内中断需要重跑该轮。批次按 8、12、16、24 个位置分组，每步 128 个原片段，配对版每步 256 个窗口。参数和 AdamW 状态保留 FP32，前向使用 BF16 自动混合精度。两个后端共用 `train_data.py` 和 `windows.py`，随机数和低精度计算可能造成结果差异。
+
+这份现代中文权重属于旧版对照。当前 Mac 构建使用[乙的本机资源](../README.md#在另一台-mac-复用当前模型)。
+
 ## 现代中文增量
 
 从教材版主模型续训一个独立的 `cursor-modern`。需要教材版快照、原始公开来源和教材章节。提取范围是本机已有的 LCCC、DuLeMon、CrossWOZ 训练对话、V2EX、MDN 训练集、四本教材与 THUOCL IT。按文本去重，保留同码不同答案，排除公开预留键串和当前字表不支持的组合。新增文本不设每来源条数上限。
@@ -323,7 +345,7 @@ python -m general.check_search private/cursor-modern-mean-pairs --reference "$ru
 
 ### 复现平均权重与成语诗文版
 
-模型标识为 `lattice-modern-mean-pairs-phrases`。[验收结果与自检差异](../results/benchmark-v1.md#最终验收)。`bash build-cursor.sh --modern` 已改用平均权重并启用常用词。以下命令可在独立目录核对不含常用词的版本。假定已生成 `private/cursor-modern-mean-pairs`，并且已有基线应用及检查工具。
+模型标识为 `lattice-modern-mean-pairs-phrases`。[验收结果与自检差异](../results/benchmark-v1.md#最终验收)。旧版构建曾改用平均权重并启用常用词。以下命令可在独立目录核对不含常用词的版本。假定已生成 `private/cursor-modern-mean-pairs`，并且已有基线应用及检查工具。
 
 ```sh
 stage=$(mktemp -d build/paired.XXXXXX)
@@ -383,6 +405,6 @@ python -m general.train --experiment library-control
 | `--gated` | balanced | gated，半码续训前 |
 | `--gated-prefix` | balanced | prefix，固定前文续训 |
 | `--scale` / `--library` | scale / library | prefix，扩容与补练对照 |
-| 省略模型参数 | cursor-v2 | 仓库基线，无联合解码器 |
+| 省略模型参数 | cursor-v2 | 本地基线，无联合解码器 |
 
 早期的混输、社区语料和大模型比较使用另一版数据，其[记录与复现命令](../results/community.md)单独保留。

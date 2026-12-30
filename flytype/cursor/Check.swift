@@ -210,7 +210,7 @@ import Foundation
       let after = row(keys)
       print("word", keys, after.prefix(5))
       smokeCheck(after[1] == keys && after.first == before.first, "word took over Chinese")
-      smokeCheck(before.starts(with: after.filter { $0 != keys }))
+      smokeCheck(before.filter { $0 != keys }.starts(with: after.filter { $0 != keys }))
       smokeCheck(store.bonuses(keys).isEmpty, "word reached the decoder")
       smokeCheck(e.select(1).text == keys)
       type("", "")
@@ -280,42 +280,29 @@ import Foundation
 
     try checkWords(e, store, folder: dir, type: type)
 
-    if e.currentModel.hasSuffix("-phrases") {
-      for keys in ["dsxihcwuhjyi", "dsxihcwuhjy"] {
-        type(keys, left: "这些")
-        let row = e.frame.items
-        guard let at = row.firstIndex(where: { $0.text == "东西" }), at > 0,
-              let full = row[0].score, let part = row[at].score,
-              let boundary = part.boundary else { smokeFailure("missing reliable prefix") }
-        smokeCheck(row[at].engineIndex == 4)
-        smokeCheck(boundary.mass - boundary.next >= 0.10 && part.final <= full.final)
-        smokeCheck(e.handle("space").text == row[0].text, "prefix took over Space")
-        type(keys, left: "这些")
-        smokeCheck(e.select(at).text.isEmpty)
-        let tail = String(keys.dropFirst(4))
-        smokeCheck(e.frame.raw == tail && e.frame.marked == "东西" + tail)
-        let rest = e.frame.items
-        _ = e.handle("backspace")
-        smokeCheck(e.frame.raw == keys && e.frame.items == row)
-        type(tail, left: "这些东西")
-        smokeCheck(e.frame.items == rest, "prefix and caret disagree")
-        type(keys, left: "这些")
-        _ = e.selectVisible(at)
-        smokeCheck(e.handle("space").text == "东西" + rest[0].text)
-        smokeCheck(store.bonuses(keys).isEmpty, "learned unconfirmed suffix")
-        _ = e.handle("backspace")
-        smokeCheck(store.latest == nil)
-      }
-      for keys in ["djfjuejidcle", "djfjuejidcl"] {
-        type(keys, left: "这种东西")
-        let row = e.frame.items
-        let words = row.filter { $0.text.count > 1 && $0.text != keys }
-        smokeCheck(words.count <= 3 && words.filter { $0.engineIndex == keys.count }.count <= 2)
-        smokeCheck(row.contains { $0.text == "但" }, "first character needs expansion")
-        print("row", keys, row.map(\.text))
-      }
-      print("PASS  prefix mass, full and half suffix, Space, click, undo and fixed context")
+    // Prefix selection must replay the same suffix as a new composition.
+    type("nihcuijp")
+    let original = e.frame.items
+    guard let prefix = original.firstIndex(where: { $0.text == "你好" && $0.engineIndex == 4 })
+    else { smokeFailure("missing shared prefix") }
+    smokeCheck(original[prefix].score?.boundary != nil)
+    smokeCheck(e.select(prefix).text.isEmpty && e.frame.raw == "uijp")
+    let rest = e.frame.items
+    _ = e.handle("backspace")
+    smokeCheck(e.frame.raw == "nihcuijp" && e.frame.items == original)
+    type("uijp", left: "你好")
+    smokeCheck(e.frame.items.map(\.text) == rest.map(\.text), "context changes suffix text")
+    smokeCheck(e.frame.items.map(\.engineIndex) == rest.map(\.engineIndex), "context changes key span")
+    for (a, b) in zip(e.frame.items, rest) {
+      // Accelerate can round a dot product differently across beam batch sizes.
+      smokeCheck(abs((a.score?.final ?? 0) - (b.score?.final ?? 0)) < 0.0001, "cached path score")
     }
+    type("nihcuijp")
+    _ = e.selectVisible(prefix)
+    smokeCheck(e.handle("space").text == "你好" + rest[0].text)
+    smokeCheck(store.bonuses("nihcuijp").isEmpty)
+    _ = e.handle("backspace")
+    smokeCheck(store.latest == nil)
 
     for (keys, word) in [("ifyuts", "陈雨桐"), ("jikyjnpo", "饥困交迫"), ("wwfftspw", "微分同胚")] {
       type(keys)
@@ -328,49 +315,15 @@ import Foundation
       print("personal", keys, row.prefix(5))
       smokeCheck(row.filter { $0 == word }.count == 1, "learned word missing or duplicated")
     }
-    if e.currentModel.hasSuffix("-phrases") {
-      type("yiuiernn")
-      guard let phrase = e.frame.items.first, let score = phrase.score else {
-        smokeFailure("missing phrase score")
-      }
-      smokeCheck(score.raw != nil && score.phrase > 0 && score.personal == 0)
-      _ = e.select(0)
-      type("yiuiernn")
-      let matches = e.frame.items.filter { $0.text == phrase.text }
-      smokeCheck(matches.count == 1 && matches[0].score?.raw == score.raw)
-      smokeCheck(matches[0].score?.phrase == score.phrase && matches[0].score!.personal > 0)
-      type("libd")
-      smokeCheck(e.frame.items[1].text == "李白")
-      let raw = e.frame.items[1].score?.raw
-      smokeCheck(e.selectVisible(1).text == "李白")
-      type("libd")
-      smokeCheck(e.frame.items.first?.text == "礼拜", "one choice pinned")
-      smokeCheck(raw != nil && e.frame.items[1].score?.raw == raw)
-      type("libd", left: "唐代诗人")
-      smokeCheck(e.frame.items.first?.text == "李白", "small margin")
-      type("libd")
-      pick("李白")
-      type("libd")
-      smokeCheck(e.frame.items.first?.text == "李白", "repeat choice")
-      let bonus = store.bonuses("libd")["李白"]!
-      _ = e.handle("space")
-      smokeCheck(abs(store.bonuses("libd")["李白"]! - bonus) < 0.001)
-      type("libd", left: "下个")
-      smokeCheck(e.frame.items.first?.text == "礼拜", "large margin")
-      type("libd")
-      pick("李白")
-      _ = e.handle("backspace")
-      smokeCheck(abs(store.bonuses("libd")["李白"]! - bonus) < 0.001, "undo latest boost")
-    }
-    // Among near homophones, dictionary words come before chance pairs.
-    type("uixn")
-    let row = e.frame.items.map(\.text)
-    smokeCheck(row.first == "失效" && row.contains("时效"), "common words")
-    smokeCheck(e.frame.items[0].score!.common > 0 && e.handle("escape").text.isEmpty)
-    // Sentences that differ only at the end leave room for their shared prefix.
-    type("fuhcvuyi")
-    smokeCheck(e.frame.items.prefix(3).map(\.text).last == "符号", "shared prefix")
-    smokeCheck(e.handle("escape").text.isEmpty)
+    type("woysgithubkdfa")
+    smokeCheck(e.handle("space").text == "我用github开发", "mixed output")
+    type("cuda")
+    smokeCheck(e.frame.items.prefix(2).map(\.text) == ["粗大", "cuda"])
+    type("cuda", left: "PyTorch启用")
+    smokeCheck(e.handle("space").text == "cuda")
+    type("cuda", left: "这根管子很")
+    smokeCheck(e.handle("space").text == "粗大")
+    smokeCheck(store.word("cuda") == nil, "default must not teach Latin spellings")
     // Far beyond the 24 syllables seen in training.
     let long = String(repeating: "jbtmtmqihfhc", count: 10)
     type(long)
@@ -399,14 +352,7 @@ import Foundation
     }
     smokeCheck(events.contains { $0.signal == "segmented" && $0.picks?.count == 4 })
     smokeCheck(events.first?.signal == "default" && events.first?.picks?.first?.scores?.first?.score.raw != nil)
-    if e.currentModel.hasSuffix("-phrases") {
-      smokeCheck(events.contains { $0.signal == "prefix" && $0.picks?.first?.selectedScore?.boundary != nil })
-      smokeCheck(events.contains { event in
-        guard let p = event.picks?.first, p.text == "李白" else { return false }
-        return p.beforePersonal?.first == "礼拜" && p.top.first == "李白"
-          && p.selectedScore?.raw != nil && (p.selectedScore?.personal ?? 0) > 0
-      }, "original and personalized results must both be recorded")
-    }
+    smokeCheck(events.contains { $0.signal == "prefix" && $0.picks?.first?.selectedScore?.boundary != nil })
     log.enabled = false
     type("uixn")
     _ = e.handle("right")

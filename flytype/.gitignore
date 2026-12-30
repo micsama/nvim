@@ -11,12 +11,19 @@ data/confirm/
 private/
 results/replay-*
 
-# Only the two public baseline checkpoints belong in Git.
+# 本地截图、运行日志和模型权重
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.safetensors
+results/*
+!results/*.md
+!results/*.json
+
 checkpoints/*
 !checkpoints/cursor-v2/
 !checkpoints/social-v1/
 checkpoints/*/*
 !checkpoints/cursor-v2/config.json
-!checkpoints/cursor-v2/encoder.safetensors
 !checkpoints/social-v1/config.json
-!checkpoints/social-v1/encoder.safetensors

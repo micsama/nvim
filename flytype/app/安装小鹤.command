@@ -22,7 +22,9 @@ if [[ -e "$target" ]]; then
     ./Register --quit-for-update
     mv "$target" "$previous/old.bundle"
     if ! mv "$previous/new.app" "$target"; then mv "$previous/old.bundle" "$target"; exit 1; fi
-    echo "已更新，旧版保留在 ${previous}。"
+    rm -rf "$previous/old.bundle"
+    rmdir "$previous"
+    echo "已更新小鹤前文。"
   fi
 else
   ditto FlyCursor.app "$target"

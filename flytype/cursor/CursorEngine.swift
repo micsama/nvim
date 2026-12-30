@@ -73,6 +73,9 @@ final class CursorEngine: ConversionEngine {
     resetFrame()
   }
   private func resetFrame() {
+    #if !MIXED
+    model.reset()
+    #endif
     #if MIXED
     switches = []
     logRevision = nil
@@ -112,20 +115,18 @@ final class CursorEngine: ConversionEngine {
   }
   private func candidates(_ pending: String, left: String, model: CursorModel, whole: Bool) -> [Entry] {
     let keys = pending.lowercased()
-    let prediction = model.decode(keys, left: left, personal: personal?.bonuses(keys) ?? [:])
+    let prediction = model.decode(pending, left: left, personal: personal?.bonuses(keys) ?? [:])
     let complete = prediction.sentences
     var pool = prediction.leading
-    // Models without a joint decoder have no path probabilities to compare.
     if pool.isEmpty { pool = Array(complete.prefix(3)) }
     let code = String(keys.prefix(2))
-    var seen = Set(prediction.first.map(\.text))
-    pool.append(contentsOf: prediction.first)
+    var seen = Set(pool.map(\.text))
+    for entry in prediction.first where seen.insert(entry.text).inserted { pool.append(entry) }
     if let chars = model.readings[code] {
       for ch in chars where seen.insert(String(ch)).inserted {
-        pool.append(Entry(text: String(ch), engineIndex: 2))
+        pool.append(Entry(text: String(ch), engineIndex: code.count))
       }
     }
-    // Return and Caps Lock commit the letters. Offer them only when the keys do not parse.
     if pool.isEmpty || (complete.isEmpty && pending.count > 2) {
       pool.insert(Entry(text: pending, engineIndex: pending.count), at: 0)
     }
@@ -139,10 +140,18 @@ final class CursorEngine: ConversionEngine {
     if whole, let icon = NerdSymbols.match(keys) {
       pool.insert(icon, at: 1)
     }
-    // A learned word replaces the bare letters, and never takes over Chinese.
-    if let word = personal?.word(pending) {
-      let entry = Entry(text: word, engineIndex: pending.count, isWord: true)
-      if pool[0].text == pending { pool[0] = entry } else { pool.insert(entry, at: 1) }
+    // A known Latin spelling stays within reach when Chinese wins.
+    // Keep the learned capitalization and avoid duplicates in either case.
+    let learned = personal?.word(pending)
+    var spelling = learned
+    #if !MIXED
+    if spelling == nil && model.knows(keys) { spelling = pending }
+    #endif
+    if let word = spelling {
+      let first = pool[0].text.lowercased() == keys
+      pool.removeAll { $0.engineIndex == pending.count && $0.text.lowercased() == keys }
+      pool.insert(Entry(text: word, engineIndex: pending.count, isWord: learned != nil),
+                  at: first ? 0 : min(1, pool.count))
     }
     return pool
   }
