@@ -32,10 +32,17 @@ def sources():
     yield "idiom", 12000, (r["word"] for r in json.loads((SRC/"idiom/idiom-idiom.json").read_text()))
 
 
-def conversation_sources(books=False):
+def crosswoz():
     with zipfile.ZipFile(SRC/"crosswoz/crosswoz-train.json.zip") as z:
         dialogs = json.loads(z.read(z.namelist()[0]))
-    yield "crosswoz", 20000, (m["content"] for d in dialogs.values() for m in d["messages"] if m["role"]=="usr")
+    for d in dialogs.values():
+        for m in d["messages"]:
+            if m["role"] == "usr":
+                yield m["content"]
+
+
+def conversation_sources(books=False):
+    yield "crosswoz", 20000, crosswoz()
     import pyarrow.parquet as pq
     titles = pq.read_table(SRC/"v2ex/v2ex-train-00002.parquet", columns=["title"])["title"]
     yield "v2ex", 30000, titles.to_pylist()

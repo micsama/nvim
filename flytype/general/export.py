@@ -88,12 +88,14 @@ if args.lattice:
     if meta.get("variant") in ("refine", "second"):
         parser.error("This decoder currently supports offline evaluation only")
     name = args.lattice.name
-    if folder.name in ("cursor-scale", "cursor-library", "cursor-library-control") and name == "lattice-prefix":
+    if ((folder.name in ("cursor-scale", "cursor-library", "cursor-library-control") and name == "lattice-prefix")
+            or (folder.name == "cursor-modern" and name == "lattice-half")):
         # Keep the decoder fixed for the data comparison. Character and code
         # ordering must match, including the offsets used by the edge tables.
         original = json.loads((folder.parent / meta["base"] / "config.json").read_text())
         if cfg != original or list(cfg["table"]) != list(original["table"]):
             parser.error("Incompatible vocabulary or encoder")
+        rows["encoder"] = folder.name
         name = folder.name.replace("cursor-", "lattice-")
     elif meta["base"] != folder.name:
         parser.error("Lattice was trained with a different encoder")

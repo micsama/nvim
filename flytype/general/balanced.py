@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 from general.expand import DATA, SRC, ROOT, convert, exclusions
 
 
-def forum():
+def forum_text():
     files = pq.ParquetFile(SRC/"v2ex/v2ex-train-00002.parquet")
     for batch in files.iter_batches(columns=["id","title","content"], batch_size=1024):
         for row in batch.to_pylist():
@@ -17,11 +17,16 @@ def forum():
                     if re.fullmatch("[一-鿿]{4,24}",text) and not re.search(
                         r"(.)\1{2}|加群|返现|私聊|微信号|手机号|招聘|广告|代购|推广|抽奖", text
                     ):
-                        try:
-                            keys = convert(text)["keys"]
-                        except ValueError:
-                            continue
-                        yield f"v2ex:forum:{row['id']}:{field}", keys, text
+                        yield f"v2ex:forum:{row['id']}:{field}", text
+
+
+def forum():
+    for ref, text in forum_text():
+        try:
+            keys = convert(text)["keys"]
+        except ValueError:
+            continue
+        yield ref, keys, text
 
 
 def tech():

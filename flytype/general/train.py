@@ -20,7 +20,8 @@ ADAPT = ("adapt-control", "adapt-community")
 BALANCED = ("balanced", "balanced-large")
 LIBRARY = ("library", "library-control")
 SCALE = ("scale", *LIBRARY)
-GLOBAL = ("global-small", "global-large", *SCALE, *BALANCED, *ADAPT)
+CHUNKED = (*SCALE, "modern")
+GLOBAL = ("global-small", "global-large", "modern", *SCALE, *BALANCED, *ADAPT)
 
 
 def codes(key):
@@ -112,8 +113,10 @@ def dataset(social=False, personal=False, cursor=False, trial=False, expanded=Fa
     if expanded:
         from itertools import chain
         files = ["extra.tsv"] if expanded is True else ["extra.tsv", "more.tsv"]
-        if expanded in (*BALANCED, *ADAPT, *SCALE):
+        if expanded in (*BALANCED, *ADAPT, *CHUNKED):
             files.append("balanced.tsv")
+        if expanded == "modern":
+            files.append("modern.tsv")
         if core is not None:
             core.extend(range(len(groups["train"])))
         for line in chain.from_iterable((BASE.parent / name).open() for name in files):
@@ -222,7 +225,10 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         if expanded in GLOBAL:
             width = 512 if expanded in ("global-large","balanced-large") else 256
             cfg["transformer"]=dict(width=width,layers=4,heads=width//64,ffn=3*width)
-            base = ROOT / "private" / {"balanced":"cursor-global-small","balanced-large":"cursor-global-large"}.get(expanded,"cursor-wide")
+            base = ROOT / "private" / {
+                "balanced": "cursor-global-small", "balanced-large": "cursor-global-large",
+                "modern": "cursor-balanced",
+            }.get(expanded, "cursor-wide")
             if expanded in SCALE:
                 from general.scale import blocks
                 base = ROOT / "private/cursor-balanced"
@@ -380,6 +386,12 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
             from general.scale import epoch_chunks
             opt.learning_rate = [4e-5, 3e-5][epoch]
             chunks = epoch_chunks(train, extra, windows, rng, sum(DILATIONS), epoch)
+        elif expanded == "modern":
+            # Cover the original and additional public rows once at a low learning rate.
+            opt.learning_rate = 4e-5
+            rng.shuffle(train)
+            chunks = (windows.sliding(train[i:i+65536], rng, sum(DILATIONS))
+                      for i in range(0, len(train), 65536))
         elif cursor:
             batch_data = windows.sample(train, rng)
             rng.shuffle(batch_data)
@@ -406,7 +418,7 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
         if core is not None:
             rng.shuffle(train)
             chunks = (windows.sample(train[i:i+65536],rng) for i in range(0,len(train),65536))
-        elif expanded not in SCALE:
+        elif expanded not in CHUNKED:
             chunks = (batch_data,)
         processed = 0
         for chunk in chunks:
@@ -419,8 +431,8 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
                 losses.append(val.item())
                 if "transformer" in cfg and len(losses)%500==0:
                     current = len(losses)
-                    total = len(batches_list) if expanded not in SCALE else processed + len(chunk)
-                    label = "through rows" if expanded in SCALE else "of steps"
+                    total = len(batches_list) if expanded not in CHUNKED else processed + len(chunk)
+                    label = "through rows" if expanded in CHUNKED else "of steps"
                     print(current, label, total, float(np.mean(losses[-500:])),
                           round(time.perf_counter()-start), flush=True)
             processed += len(chunk)
@@ -436,7 +448,7 @@ def train(social=False, personal=False, cursor=False, trial=False, expanded=Fals
                 seconds=time.perf_counter() - start,
             )
         )
-        if expanded in SCALE:
+        if expanded in CHUNKED:
             meta["steps"][-1]["windows"] = processed
         if core is not None:
             meta["steps"][-1].update(stage=stage,rows=len(train))

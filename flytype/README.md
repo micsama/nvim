@@ -14,7 +14,7 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 | [cursor/](cursor/) | 原生解码、个人词库、日志和自检。训练和输入法共用[双拼码表](cursor/assets/readings.json) |
 | [general/](general/README.md) | [复训](general/README.md#教材版与半码增强)、[回放](general/README.md#本机输入回放)和[错例工具](BADCASE.md) |
 | [data/](data/) 和 [checkpoints/](checkpoints/) | 语料来源、校验清单和两套基线权重。大语料留在本机 `data/corpus/` |
-| `private/` | 本机模型、词表和 `private/typing-test/` 下的错例笔记。本机旧实验归档在 `private/legacy/`，构建不依赖它 |
+| `private/` | 本机模型、词表和 `private/typing-test/` 下的错例笔记 |
 | `build/` 和 [results/](results/scale.md) | 本机构建和复测输出写入 `build/`，保留的评测报告和截图放在 `results/` |
 
 ## 安装与更新
