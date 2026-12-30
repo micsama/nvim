@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小鹤前文 · 模型架构图</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #fff; --ink: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7;
+    --key: #2f6fdb; --key-bg: #e8f0fd;
+    --text: #1f9d55; --text-bg: #e6f6ec;
+    --joint: #8a4fd8; --joint-bg: #f1e9fc;
+    --rule: #7a7a7f; --rule-bg: #efeff1;
+    --ext: #d9822b; --ext-bg: #fdf1e3;
+    --bad: #d93b3b; --bad-bg: #fdeaea;
+    --new: #b5179e; --new-bg: #fbe8f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161618; --card: #1f1f22; --ink: #ececee; --muted: #9a9aa0; --line: #3a3a3f;
+      --key-bg: #1b2a44; --text-bg: #16301f; --joint-bg: #2a1f3d; --rule-bg: #2a2a2e;
+      --ext-bg: #3a2a18; --bad-bg: #3d1d1d; --new-bg: #3a1734;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 0 0 8px; }
+  p, li { color: var(--ink); }
+  .muted { color: var(--muted); font-size: 13px; }
+  nav a { color: var(--key); margin-right: 14px; text-decoration: none; font-size: 14px; }
+  code { font: 13px ui-monospace, Menlo, monospace; background: var(--rule-bg); padding: 1px 5px; border-radius: 4px; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+  .legend span { font-size: 13px; padding: 2px 10px; border-radius: 999px; border: 1.5px solid; }
+
+  .box { border: 1.5px solid; border-radius: 10px; padding: 10px 12px; text-align: center; }
+  .box b { display: block; font-size: 15px; }
+  .box small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .key   { border-color: var(--key);   background: var(--key-bg); }
+  .text  { border-color: var(--text);  background: var(--text-bg); }
+  .joint { border-color: var(--joint); background: var(--joint-bg); }
+  .rule  { border-color: var(--rule);  background: var(--rule-bg); }
+  .ext   { border-color: var(--ext);   background: var(--ext-bg); }
+  .bad   { border-color: var(--bad);   background: var(--bad-bg); }
+  .new   { border-color: var(--new);   background: var(--new-bg); border-style: dashed; }
+  .input { border-color: var(--line); background: transparent; }
+
+  .arrow { text-align: center; color: var(--muted); font-size: 18px; line-height: 1; margin: 4px 0; }
+  .stack > * + * { margin-top: 0; }
+  .row { display: grid; gap: 14px; align-items: stretch; }
+
+  /* detailed diagram */
+  .diagram { display: grid; grid-template-columns: 1fr 120px 1fr; gap: 0 10px; }
+  .diagram .col { display: flex; flex-direction: column; }
+  .diagram .mid { display: flex; align-items: center; justify-content: center; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 4px; margin: 2px 2px 0;
+         background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+  .hot { position: relative; }
+  .hot::after { content: attr(data-n); position: absolute; top: -9px; right: -9px; width: 22px; height: 22px;
+                border-radius: 50%; background: var(--bad); color: #fff; font-size: 12px; font-weight: 600;
+                display: flex; align-items: center; justify-content: center; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .up { color: var(--text); font-weight: 600; }
+
+  .steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  @media (max-width: 760px) { .steps { grid-template-columns: 1fr 1fr; } }
+  .step { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--card); font-size: 13px; }
+  .step .ch { font-size: 22px; font-weight: 600; }
+  .bar { height: 6px; border-radius: 3px; margin: 3px 0; }
+
+  .verdict { border-left: 4px solid var(--joint); padding: 10px 14px; background: var(--joint-bg); border-radius: 0 8px 8px 0; }
+  ol.road li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>小鹤前文 · 模型架构图</h1>
+  <div class="muted">2026-12-31 · 依据 <code>general/transduce.py</code>、<code>causal.py</code>、<code>key_denoise.py</code>、<code>check_transduce.py</code> 的实际代码 · 文字说明见 <a href="ARCHITECTURE.md">ARCHITECTURE.md</a></div>
+  <nav style="margin-top:12px">
+    <a href="#compare">甲乙对比</a><a href="#detail">乙的结构</a><a href="#step">一步怎么走</a>
+    <a href="#e2e">算不算端到端</a><a href="#limits">局限</a><a href="#next">优化后的样子</a><a href="#road">路线</a>
+  </nav>
+
+  <div class="legend">
+    <span class="key"   style="border-color:var(--key)">按键网络（学习）</span>
+    <span class="text"  style="border-color:var(--text)">文字模型（学习）</span>
+    <span class="joint" style="border-color:var(--joint)">融合（学习）</span>
+    <span class="rule"  style="border-color:var(--rule)">规则 / 硬约束</span>
+    <span class="ext"   style="border-color:var(--ext)">外部检索 / 手调分数</span>
+    <span class="new"   style="border-color:var(--new)">建议新增或替换</span>
+  </div>
+
+  <!-- 1 -->
+  <h2 id="compare">1. 甲（正式版）和乙（transduce-adapt）</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>甲 · lattice-modern-mean-pairs-common-phrases</h3>
+      <div class="box input"><b>前文 + 双拼音节</b></div>
+      <div class="arrow">↓</div>
+      <div class="box key"><b>按键编码器 · 778 万参数</b><small>4 层膨胀卷积 + 4 层双向 Transformer<br>每个音节位置<strong>独立</strong>给出各字分数</small></div>
+      <div class="arrow">↓</div>
+      <div class="box rule"><b>每位置取前 8 个读音</b></div>
+      <div class="arrow">↓</div>
+      <div class="box joint"><b>一阶门控 CRF · 54 万参数</b><small>只建模<strong>相邻两字</strong>，单独训练，Viterbi / n-best</small></div>
+      <div class="arrow">↓</div>
+      <div class="box ext"><b>手调重排</b><small>base 压缩 + 成语诗文 + 常用词 0.6×(n−1) + 个人词</small></div>
+      <div class="arrow">↓</div>
+      <div class="box rule"><b>候选 + 前缀把握（后向 DP）</b></div>
+    </div>
+    <div class="card">
+      <h3>乙 · transduce-adapt（离线试打）</h3>
+      <div class="box input"><b>前文 + 原始按键（字母原样）</b></div>
+      <div class="arrow">↓</div>
+      <div class="row" style="grid-template-columns:1fr 1fr">
+        <div class="box key"><b>按键编码器</b><small>8 层双向 · 宽 384<br>约 1,800 万</small></div>
+        <div class="box text"><b>文字模型</b><small>4 层因果 · 宽 256<br>约 650 万 · 读已生成的字</small></div>
+      </div>
+      <div class="arrow">↘ ↙</div>
+      <div class="box joint"><b>joint 融合 · 约 26 万</b><small>按键分 + 门控 × 文字分，每一步都看<strong>完整已生成文字</strong></small></div>
+      <div class="arrow">↓</div>
+      <div class="box rule"><b>合法动作</b><small>复制当前字母 / 读音表允许的汉字</small></div>
+      <div class="arrow">↓</div>
+      <div class="box rule"><b>束搜索 · 每个键位 4 条</b></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <table>
+      <tr><th>v1 中文开发集 55,354 条</th><th class="num">甲</th><th class="num">乙 adapt</th></tr>
+      <tr><td>中文首选</td><td class="num">55.84%</td><td class="num up">64.76%</td></tr>
+      <tr><td>中文前三</td><td class="num">70.11%</td><td class="num up">78.10%</td></tr>
+      <tr><td>长句全码首选</td><td class="num">34.95%</td><td class="num up">42.58%</td></tr>
+      <tr><td>长句半码首选</td><td class="num">25.96%</td><td class="num up">34.77%</td></tr>
+      <tr><td>中英相邻（fresh 200）</td><td class="num">0</td><td class="num up">157</td></tr>
+      <tr><td>每键 P95</td><td class="num">3.6 ms（真实使用，原生）</td><td class="num">16.29 ms（Python 单线程，连续回放）</td></tr>
+    </table>
+    <p class="muted">两个 P95 的测法不同，不能直接比较。乙的训练数据只按按键精确匹配排除评测样本，比 v1 的子串查重宽松，test 集结果前先复查。</p>
+  </div>
+
+  <!-- 2 -->
+  <h2 id="detail">2. 乙的结构细节</h2>
+  <div class="card">
+    <div class="diagram">
+      <div class="col">
+        <div class="box input"><b>[前文] [START] [w o y s g i t h u b k d f a]</b><small>字母、汉字共用一张 token 表</small></div>
+        <div class="arrow">↓</div>
+        <div class="box ext"><b>英文词表特征</b><small>每键覆盖的最长英文词：相对位置、长度、对数词频、首尾标记 → 线性投影相加（训练时 25% 丢弃）</small></div>
+        <div class="arrow">↓</div>
+        <div class="box key hot" data-n="2"><b>按键编码器 · Denoiser large</b>
+          <small>8 × TransformerEncoderLayer（pre-norm）<br>宽 384 · 8 头 · FFN 1152 · dropout 0.1<br>
+          <span class="tag">可学习绝对位置 ≤ 97</span><span class="tag">全双向，新键要整串重算</span><span class="tag">从 switch-large 初始化</span></small></div>
+        <div class="arrow">↓</div>
+        <div class="box key"><b>按「已消耗键数」取一个位置的向量 x</b><small>硬对齐，没有交叉注意力</small></div>
+      </div>
+      <div class="mid"><div class="box joint hot" data-n="1" style="width:100%"><b>joint</b>
+        <small>delta = MLP([x, h])<br>按键分 = out<sub>key</sub>(x + delta)<br>文字分 = out<sub>text</sub>(h)<br>g = σ(delta<sub>末位</sub> − 1.5)<br><b style="display:inline;font-size:13px">logits = 按键分 + g·文字分</b></small></div></div>
+      <div class="col">
+        <div class="box input"><b>BOS + 前文 + 当前路径已生成的字</b><small>前文同时送进两塔</small></div>
+        <div class="arrow">↓</div>
+        <div class="box text"><b>文字模型 · History</b>
+          <small>4 层因果 Transformer（pre-norm）<br>宽 256 · 4 头 · FFN 768<br>
+          <span class="tag">KV cache</span><span class="tag">可学习绝对位置 ≤ 97</span><span class="tag">从 causal 纯文本预训练初始化</span></small></div>
+        <div class="arrow">↓</div>
+        <div class="box text"><b>当前状态 h</b><small>「接下来大概是什么字」</small></div>
+        <div class="arrow">&nbsp;</div>
+        <div class="box rule"><b>读音合法表</b><small>只在 复制字母 + 当前码对允许的汉字 上归一化</small></div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="box rule hot" data-n="3"><b>束搜索（check_transduce.search）</b><small>按已消耗键位分桶，每桶保留 4 条；同一键位同一文字的不同切法用 logaddexp 合并。逐键时复用上一帧的文字历史状态，旧前缀在新键串上并行重打分</small></div>
+    <div class="arrow">↓</div>
+    <div class="box input"><b>完整候选（前缀把握尚未实现）</b></div>
+    <p class="muted">训练：编码器和文字模型分别预训练，再接上 joint 联合更新全部参数。损失是逐步交叉熵，喂正确历史（teacher forcing）。约 2,505 万参数，红色数字对应第 5 节的局限。</p>
+  </div>
+
+  <!-- 3 -->
+  <h2 id="step">3. 一步怎么走：前文「最近」，按键 <code>woysgithub</code></h2>
+  <div class="steps">
+    <div class="step"><div class="muted">消耗 w o</div><div class="ch">我</div>
+      <div class="muted">按键：wo → 我/窝/卧…<br>文字：「最近」后常接「我」</div></div>
+    <div class="step"><div class="muted">消耗 y s</div><div class="ch">用</div>
+      <div class="muted">按键：ys → 用/要/有…<br>文字：「最近我」→ 用、在、想</div></div>
+    <div class="step"><div class="muted">消耗 g</div><div class="ch">g</div>
+      <div class="muted">gi 不是合法双拼，只剩复制；英文词表提示命中 github</div></div>
+    <div class="step"><div class="muted">消耗 i t h u b</div><div class="ch">ithub</div>
+      <div class="muted">每键一步复制，文字模型看到「我用g…」后倾向继续英文</div></div>
+    <div class="step"><div class="muted">键用完</div><div class="ch">✓</div>
+      <div class="muted">束里得分最高的一条：我用github</div></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <b>每一步的打分</b>
+    <div style="display:grid;grid-template-columns:90px 1fr;gap:4px 10px;align-items:center;margin-top:8px;font-size:13px">
+      <span>按键分</span><div class="bar" style="background:var(--key);width:70%"></div>
+      <span>g × 文字分</span><div class="bar" style="background:var(--text);width:45%"></div>
+      <span>合法动作</span><div class="bar" style="background:var(--rule);width:100%;opacity:.5"></div>
+    </div>
+    <p class="muted" style="margin-bottom:0">两个专家各自打分、在 logit 上相加，门控 g 由 [x, h] 决定这一步多信文字模型。关键在于：编码器在整个过程中<strong>看不到</strong>已生成的「我用」。</p>
+  </div>
+
+  <!-- 4 -->
+  <h2 id="e2e">4. 这算端到端吗？</h2>
+  <div class="verdict"><b>训练上是端到端，结构上是两塔晚融合。</b>一个损失反传到全部参数，从原始按键直接到输出动作，中间没有分段器、没有冻结模块、没有手调分数，这一点和甲有本质区别。语音识别里同类的 Transducer 也被称为端到端。不够「端到端」的是：两塔各自预训练后只在最后一层相加，按键网络无法根据已生成的文字重新理解后面的按键。</div>
+  <div class="card" style="margin-top:12px">
+    <table>
+      <tr><th>部分</th><th>甲</th><th>乙</th></tr>
+      <tr><td>按键 → 字的打分</td><td>学习，单独训练</td><td><span class="up">学习，联合训练</span></td></tr>
+      <tr><td>字与字的关系</td><td>一阶 CRF，冻结编码器后另训</td><td><span class="up">因果文字模型，联合训练</span></td></tr>
+      <tr><td>词表</td><td>手调加分公式</td><td>英文：检索 + 学习使用；中文整词：实验中</td></tr>
+      <tr><td>个人词</td><td>手调加分公式</td><td>尚未接入</td></tr>
+      <tr><td>读音合法表</td><td colspan="2">两者都是硬约束，应保留（保证输出可打出）</td></tr>
+      <tr><td>束搜索</td><td colspan="2">两者都需要，属于推理而不是模型</td></tr>
+      <tr><td>两塔交互深度</td><td>—</td><td>只有一个两层 MLP</td></tr>
+    </table>
+  </div>
+
+  <!-- 5 -->
+  <h2 id="limits">5. 局限（按影响排序）</h2>
+  <div class="grid2">
+    <div class="box bad" style="text-align:left"><b>① 晚融合</b><small>两塔只在最后一层相加。选了「但凡」也改变不了编码器对后面 <code>uejidcle</code> 的理解，长句和远距离搭配受限。</small></div>
+    <div class="box bad" style="text-align:left"><b>② 每键整串重算编码器</b><small>8 层双向，新键让所有位置失效，应是 16.29 ms 的主要来源（待分项计时）。目标是带按键间隔测整体 ≤ 6 ms。</small></div>
+    <div class="box bad" style="text-align:left"><b>③ 束宽 4</b><small>长句错例 39/55 连前八都没有答案，早剪枝是嫌疑之一。</small></div>
+    <div class="box bad" style="text-align:left"><b>④ 局部归一化 + teacher forcing</b><small>训练喂正确历史、推理用自己的历史；没有直接优化整句排名。</small></div>
+    <div class="box bad" style="text-align:left"><b>⑤ 绝对位置 ≤ 97</b><small>与「一次打很长的句子」冲突。</small></div>
+    <div class="box bad" style="text-align:left"><b>⑥ 小问题</b><small>去噪残留的 <code>visible</code> / <code>noise</code> 输入恒为常数；中文整词只靠 64 维点积，新词 15 → 18。</small></div>
+  </div>
+
+  <!-- 6 -->
+  <h2 id="next">6. 优化后的样子（建议）</h2>
+  <div class="card">
+    <div class="diagram">
+      <div class="col">
+        <div class="box input"><b>[前文] [START] [按键]</b></div>
+        <div class="arrow">↓</div>
+        <div class="box key"><b>按键编码器 · 瘦身到 4–6 层</b>
+          <small><span class="tag">RoPE</span><span class="tag">右侧只看 k 键或分块</span><span class="tag">从 adapt 蒸馏</span><br>新键只影响末尾几个位置 → 可增量计算</small></div>
+        <div class="arrow">↓</div>
+        <div class="box key"><b>当前键位 ±6 键的局部窗口</b></div>
+      </div>
+      <div class="mid"><div class="box new" style="width:100%"><b>深融合</b><small>1–2 层小 Transformer<br>h 作 query<br>交叉注意局部按键窗口<br>代价不随句长增长</small></div></div>
+      <div class="col">
+        <div class="box input"><b>BOS + 前文 + 已生成</b></div>
+        <div class="arrow">↓</div>
+        <div class="box text"><b>文字模型 · 加深到 6–8 层</b>
+          <small><span class="tag">RoPE</span><span class="tag">1,700 万行 LCCC 纯文本预训练</span><span class="tag">训练时随机丢前文</span></small></div>
+        <div class="arrow">↓</div>
+        <div class="box new"><b>输出端加入高频中文词 token</b><small>词与逐字两种切法概率求和（复用 segment_loss）</small></div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="row" style="grid-template-columns:1fr 1fr 1fr">
+      <div class="box rule"><b>读音合法表</b><small>保留</small></div>
+      <div class="box new"><b>束宽 8–16</b><small>按延迟曲线选</small></div>
+      <div class="box new"><b>前缀把握</b><small>束内共享前缀求和 + 留出集校准</small></div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="row" style="grid-template-columns:1fr 1fr">
+      <div class="box new"><b>序列级微调 MWER</b><small>在自己的 n-best 上优化首选 / 前 k</small></div>
+      <div class="box new"><b>原生 FP16 推理</b><small>MLX / CoreML / Swift + Accelerate，带按键间隔测</small></div>
+    </div>
+    <p class="muted">按键网络减负、语言模型加码、两塔真正交互。编码器可增量后，每键成本不再随句长增长。</p>
+  </div>
+
+  <!-- 7 -->
+  <h2 id="road">7. 建议顺序</h2>
+  <div class="card">
+    <ol class="road">
+      <li><b>按 v1 子串规则查重，跑一次 test 集</b> —— 确认 64.76% 站得住，成本最低。</li>
+      <li><b>扩大文字预训练 + 束宽 8</b> —— 最便宜的提分，长句受益最大。</li>
+      <li><b>分项计时</b> —— 编码器 / 文字模型 / joint / 搜索各占多少。</li>
+      <li><b>深融合 + 编码器瘦身</b> —— 结构上最值得做，同时影响准确率和速度；与 adapt 对照。</li>
+      <li><b>MWER、前缀把握接入首行、原生推理</b> —— 走向可上线。</li>
+    </ol>
+  </div>
+</main>
+</body>
+</html>
