@@ -26,7 +26,7 @@ for model in gated balanced-large; do
   cp cursor/assets/readings.json "$dest/"
 done
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Mixed.o
-xcrun swiftc -D MIXED -O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate cursor/{Model,CursorEngine,Feedback,PersonalLexicon,Timing,Script}.swift app/{Composition,Event,Symbols,Theme,Preview,Panel,Drawing,Trial}.swift build/Mixed.o -o "$out/MacOS/FlyCursor"
+xcrun swiftc -D MIXED -O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate cursor/{Model,CursorEngine,Feedback,PersonalLexicon,Timing,Script}.swift app/{Composition,Event,Symbols,Theme,Look,Settings,Preview,Panel,Drawing,Trial}.swift build/Mixed.o -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 if [[ -d "$destApp" ]]; then mv "$destApp" "$stage/previous.app"; fi

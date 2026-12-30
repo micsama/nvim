@@ -54,7 +54,7 @@ PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Cursor.o
 common=(cursor/{Model,CursorEngine,Feedback,PersonalLexicon,Timing}.swift app/{Composition,Event,Symbols}.swift build/Cursor.o)
-xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
+xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Look,Settings,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
 server="$stage/FlyCursor.app/Contents"
@@ -84,11 +84,12 @@ root = Path(sys.argv[1])
 for language in ("zh-Hans", "en"):
     loc = root/"Resources"/(language + ".lproj")
     loc.mkdir()
-    (loc/"InfoPlist.strings").write_text(f'"{mode}" = "小鹤前文";\n', encoding="utf-8")
+    (loc/"InfoPlist.strings").write_text(
+        f'"{mode}" = "小鹤前文";\nCFBundleName = "小鹤";\nCFBundleDisplayName = "小鹤";\n', encoding="utf-8")
 PY
 xcrun swiftc -O -parse-as-library -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" app/Icon.swift -o build/CursorIcon
 build/CursorIcon "$server/Resources/FlypyLab.tiff"
-xcrun swiftc "${flags[@]}" "${common[@]}" app/{Controller,Theme,Panel}.swift app/Drawing.swift app/Server.swift -o "$server/MacOS/FlyCursor"
+xcrun swiftc "${flags[@]}" "${common[@]}" app/{Controller,Theme,Look,Settings,Panel}.swift app/Drawing.swift app/Server.swift -o "$server/MacOS/FlyCursor"
 codesign --force --sign - "$stage/FlyCursor.app"
 codesign --verify --strict --deep "$stage/FlyCursor.app"
 if [[ -d build/FlyCursor.app ]]; then mv build/FlyCursor.app "$stage/previous-ime"; fi

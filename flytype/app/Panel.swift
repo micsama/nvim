@@ -1,16 +1,138 @@
 import AppKit
 
-// A nonactivating panel keeps the text insertion point in the host.
+private enum Shape {
+  static let window: CGFloat = 18
+  // Concentric with the window, which keeps 5 pt around the cells.
+  static let cell: CGFloat = 13
+}
+
+/// Moves a layer without implicit animation, or with a spring from wherever it is on screen.
+private func move(_ layer: CALayer, to rect: NSRect, spring: Bool, lift: CGFloat = 0) {
+  let shown = layer.presentation() ?? layer
+  var from = shown.position
+  from.y += lift
+  let size = shown.bounds.size
+  CATransaction.begin()
+  CATransaction.setDisableActions(true)
+  layer.removeAllAnimations()
+  layer.frame = rect
+  CATransaction.commit()
+  guard spring, size.width > 0 else { return }
+  for (path, value) in [
+    ("position", NSValue(point: from)), ("bounds.size", NSValue(size: size)),
+  ] {
+    let a = CASpringAnimation(keyPath: path)
+    a.fromValue = value
+    a.stiffness = 620
+    a.damping = 40
+    a.duration = a.settlingDuration
+    layer.add(a, forKey: path)
+  }
+}
+
+/// One pass of candidate text. The lit pass is only visible through the selection pill.
+private final class Ink: NSView {
+  weak var strip: StripView?
+  let lit: Bool
+  init(lit: Bool) {
+    self.lit = lit
+    super.init(frame: .zero)
+    wantsLayer = true
+  }
+  required init?(coder: NSCoder) { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    let start = KeyTiming.now()
+    strip?.ink(ctx, lit: lit)
+    KeyTiming.onDraw?(KeyTiming.ms(start))
+  }
+}
+
+// Back to front: row band and hover, plain text, selection pill, lit text masked by the pill.
+// Moving the pill then recolors the text under it without a redraw.
 private final class StripView: NSView {
   var select: ((Int) -> Void)?
   var turn: ((Bool) -> Void)?
   var arrows: [NSRect] = []
-  var skin = Skin.examples[0]
+  var skin = Skin.examples[0] { didSet { if oldValue != skin { recolor() } } }
   var state = Frame()
   var cells: [NSRect] = []
   let font = Frame.font
   private var delta: CGFloat = 0
-  private var hover: Int? { didSet { if oldValue != hover { needsDisplay = true } } }
+  private var hover: Int? { didSet { if oldValue != hover { showHover() } } }
+  private let under = NSView()
+  private let plain = Ink(lit: false)
+  private let over = NSView()
+  private let lit = Ink(lit: true)
+  private let band = CALayer()
+  private let glow = CALayer()
+  private let pillLayer = CAGradientLayer()
+  private let lens = CALayer()
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    for view in [under, plain, over, lit] {
+      view.wantsLayer = true
+      view.autoresizingMask = [.width, .height]
+      view.frame = bounds
+      addSubview(view)
+    }
+    plain.strip = self
+    lit.strip = self
+    under.layer?.addSublayer(band)
+    under.layer?.addSublayer(glow)
+    over.layer?.addSublayer(pillLayer)
+    for layer in [band, glow, pillLayer, lens] {
+      layer.cornerRadius = Shape.cell
+      layer.cornerCurve = .continuous
+    }
+    glow.opacity = 0
+    lens.backgroundColor = .black
+    lit.layer?.mask = lens
+    recolor()
+  }
+  required init?(coder: NSCoder) { nil }
+  // The strip handles every click itself.
+  override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+  private func recolor() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    band.backgroundColor = vivid(skin.selection, 0.14)
+    glow.backgroundColor = vivid(skin.selection, 0.18)
+    // Layer coordinates point up, so the second color is at the top.
+    pillLayer.colors = isDark(skin.active)
+      ? [vivid(skin.selection), vivid(skin.shade)] : [vivid(skin.shade), vivid(skin.selection)]
+    pillLayer.borderWidth = 0.5
+    pillLayer.borderColor = CGColor(gray: 1, alpha: skin.dark ? 0.22 : 0.30)
+    CATransaction.commit()
+    redraw()
+  }
+  // The window server blurs the text's own shape, so this costs no drawing time per key.
+  // Kept tight and faint: a soft edge, not a visible glow. The base coat in Wash does the rest.
+  func glowText(_ look: Look) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let on = look.material.effective != .solid
+    plain.layer?.masksToBounds = false
+    plain.layer?.shadowOffset = .zero
+    plain.layer?.shadowRadius = 1
+    plain.layer?.shadowColor = rgb(skin.bg)
+    plain.layer?.shadowOpacity = on ? Float(look.clarity * 0.7) : 0
+    CATransaction.commit()
+  }
+  private func redraw() {
+    plain.needsDisplay = true
+    lit.needsDisplay = true
+  }
+  private func showHover() {
+    if let hover, cells.indices.contains(hover) {
+      move(glow, to: cells[hover], spring: glow.opacity > 0 && Self.animates)
+      glow.opacity = 1
+    } else {
+      glow.opacity = 0
+    }
+  }
+  static var animates: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
   private var area: NSTrackingArea?
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -48,9 +170,10 @@ private final class StripView: NSView {
       if back ? state.expanded : state.hasNext { turn?(back) }
     }
   }
-  func layout(_ state: Frame, _ width: CGFloat) -> NSSize {
+  func layout(_ state: Frame, _ width: CGFloat, animated: Bool = false) -> NSSize {
     if self.state.raw != state.raw { delta = 0 }
     hover = nil
+    sliding = animated
     self.state = state
     let rows = state.visibleRows
     let paged = state.expanded || state.hasNext
@@ -87,101 +210,260 @@ private final class StripView: NSView {
       arrows.append(NSRect(x: x, y: 5, width: 30, height: 36))
       x += 30
     }
-    needsDisplay = true
-    return NSSize(width: x + 5, height: height)
+    let size = NSSize(width: x + 5, height: height)
+    // Rows are measured from the bottom. Keep the pill level when rows appear or go away.
+    let lift = size.height - bounds.height
+    setFrameSize(size)
+    let focus = state.rowOffset + state.active
+    let target = cells.indices.contains(focus) ? cells[focus] : .zero
+    move(pillLayer, to: target, spring: animated, lift: lift)
+    move(lens, to: target, spring: animated, lift: lift)
+    move(band, to: rowBand, spring: false)
+    redraw()
+    return size
   }
-  override func draw(_ dirtyRect: NSRect) {
-    guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-    let start = KeyTiming.now()
-    defer { KeyTiming.onDraw?(KeyTiming.ms(start)) }
-    pill(ctx, bounds, 12, skin.border)
-    pill(ctx, bounds.insetBy(dx: 0.8, dy: 0.8), 11.5, skin.bg)
+  private var rowBand: NSRect {
+    let last = state.rowOffset + state.items.count - 1
+    guard state.expanded, cells.indices.contains(state.rowOffset), cells.indices.contains(last)
+    else { return .zero }
+    return cells[state.rowOffset].union(cells[last])
+  }
+  private static let middle = inkMiddle("国", Frame.font)
+  private static let small = NSFont(name: "PingFangSC-Medium", size: 11.5) ?? .systemFont(ofSize: 11.5)
+  private static let digit = inkMiddle("8", small)
+  // The lit pass needs every cell only while the pill slides between them.
+  private var sliding = false
+  func ink(_ ctx: CGContext, lit: Bool) {
     let items = state.visible
-    if state.expanded, cells.indices.contains(state.rowOffset) {
-      let first = cells[state.rowOffset]
-      ctx.saveGState()
-      ctx.setAlpha(0.085)
-      pill(
-        ctx,
-        NSRect(
-          x: first.minX, y: first.minY, width: cells[state.rowOffset + state.items.count - 1].maxX - first.minX,
-          height: 36), 8, skin.selection)
-      ctx.restoreGState()
-    }
-    for (i, cell) in cells.enumerated() {
-      let focused = state.rowOffset + state.active == i
+    let color = lit ? skin.active : skin.text
+    let base = Self.middle
+    let focus = state.rowOffset + state.active
+    for (i, cell) in cells.enumerated() where !lit || sliding || i == focus {
       let column = i - state.rowOffset
-      let numbered = state.items.indices.contains(column)
-      if hover == i && !focused {
+      if state.items.indices.contains(column) {
         ctx.saveGState()
-        ctx.setAlpha(0.12)
-        pill(ctx, cell, 9, skin.selection)
+        if lit { ctx.setAlpha(0.88) }
+        TextLines.draw(
+          ctx, String(column + 1), Self.small, cell.minX + 9, cell.midY - Self.digit,
+          lit ? skin.active : skin.faint)
         ctx.restoreGState()
       }
-      if focused { pill(ctx, cell, 9, skin.selection) }
-      if numbered {
-        ctx.saveGState()
-        if focused { ctx.setAlpha(0.88) }
-        label(
-          ctx, String(column + 1), cell.minX + 9, cell.minY + 13, 11.5,
-          focused ? skin.active : skin.muted)
-        ctx.restoreGState()
-      }
-      let c = NSColor(cgColor: rgb(focused ? skin.active : skin.text)) ?? .labelColor
-      let face = !items[i].isSymbol ? font : (NerdSymbols.font ?? font)
       let symbol = items[i].isSymbol
+      let face = symbol ? (NerdSymbols.font ?? font) : font
       let textWidth = max(1, state.widths[state.visibleStart + i] - 36)
       let scale = min(1, max(0, cell.width - 24) / textWidth)
       guard scale > 0 else { continue }
       ctx.saveGState()
       ctx.translateBy(x: cell.minX + 22, y: cell.midY)
       ctx.scaleBy(x: scale, y: scale)
-      (items[i].text as NSString).draw(at: NSPoint(x: 0, y: symbol ? -16 : -14),
-                                      withAttributes: [.font: face, .foregroundColor: c])
+      TextLines.draw(
+        ctx, items[i].text, face, 0, -(symbol ? inkMiddle(items[i].text, face) : base), color)
       ctx.restoreGState()
     }
+    guard !lit else { return }
     if let first = arrows.first {
-      pill(
-        ctx, NSRect(x: first.minX - 3, y: 10, width: 1, height: bounds.height - 20), 0.5,
-        skin.border)
+      ctx.setFillColor(rgb(skin.muted).copy(alpha: 0.3) ?? rgb(skin.muted))
+      ctx.fill(NSRect(x: first.minX - 3, y: 12, width: 1, height: bounds.height - 24))
     }
+    ctx.setStrokeColor(rgb(skin.faint))
+    ctx.setLineWidth(1.8)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
     for (i, arrow) in arrows.enumerated() {
       let up = state.expanded && i == 0
-      let x = arrow.midX
-      let y = arrow.midY
       let d: CGFloat = up ? 2.2 : -2.2
       ctx.saveGState()
       ctx.setAlpha(up || state.hasNext ? 1 : 0.25)
-      let glyph: Unicode.Scalar = up ? "\u{f077}" : "\u{f078}"
-      if let face = NerdSymbols.font, face.coveredCharacterSet.contains(glyph) {
-        let attrs: [NSAttributedString.Key: Any] = [
-          .font: NSFontManager.shared.convert(face, toSize: 14),
-          .foregroundColor: NSColor(cgColor: rgb(skin.muted)) ?? .secondaryLabelColor,
-        ]
-        let icon = String(glyph) as NSString
-        let size = icon.size(withAttributes: attrs)
-        icon.draw(at: NSPoint(x: x - size.width / 2, y: y - size.height / 2), withAttributes: attrs)
-        ctx.restoreGState()
-        continue
-      }
-      ctx.setStrokeColor(rgb(skin.muted))
-      ctx.setLineWidth(1.8)
-      ctx.setLineCap(.round)
-      ctx.setLineJoin(.round)
-      ctx.move(to: CGPoint(x: x - 4.4, y: y - d))
-      ctx.addLine(to: CGPoint(x: x, y: y + d))
-      ctx.addLine(to: CGPoint(x: x + 4.4, y: y - d))
+      ctx.move(to: CGPoint(x: arrow.midX - 4.4, y: arrow.midY - d))
+      ctx.addLine(to: CGPoint(x: arrow.midX, y: arrow.midY + d))
+      ctx.addLine(to: CGPoint(x: arrow.midX + 4.4, y: arrow.midY - d))
       ctx.strokePath()
       ctx.restoreGState()
     }
   }
+  // Flat composition for test images. Glass and blur only exist in the window server.
+  override func draw(_ dirtyRect: NSRect) {
+    guard flat, let ctx = NSGraphicsContext.current?.cgContext else { return }
+    pill(ctx, bounds, Shape.window, skin.border)
+    pill(ctx, bounds.insetBy(dx: 0.8, dy: 0.8), Shape.window - 0.8, skin.bg)
+    if rowBand.width > 0 { pill(ctx, rowBand, Shape.cell, mix(skin.bg, skin.selection, 0.10)) }
+    ink(ctx, lit: false)
+    let focus = state.rowOffset + state.active
+    guard cells.indices.contains(focus) else { return }
+    pill(ctx, cells[focus], Shape.cell, skin.selection)
+    ctx.saveGState()
+    ctx.clip(to: cells[focus])
+    ink(ctx, lit: true)
+    ctx.restoreGState()
+  }
+  private var flat = false
+  func snapshot() -> NSBitmapImageRep? {
+    guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+    flat = true
+    subviews.forEach { $0.isHidden = true }
+    cacheDisplay(in: bounds, to: bitmap)
+    subviews.forEach { $0.isHidden = false }
+    flat = false
+    return bitmap
+  }
 }
 
+/// Holds the strip against its top edge while the window grows or shrinks.
+private final class Holder: NSView {
+  let strip: StripView
+  init(_ strip: StripView) {
+    self.strip = strip
+    super.init(frame: .zero)
+    addSubview(strip)
+  }
+  required init?(coder: NSCoder) { nil }
+  func glow(_ look: Look) { strip.glowText(look) }
+  func pin() { strip.setFrameOrigin(NSPoint(x: 0, y: bounds.height - strip.frame.height)) }
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    pin()
+  }
+}
+
+/// The surface behind the text.
+private final class Backdrop: NSView {
+  private let holder: Holder
+  private let sheet = NSView()
+  private var surface: NSView?
+  private var material: Material?
+  private var skin: Skin?
+  private var look: Look?
+  private let wash = Wash(radius: Shape.window)
+  init(_ holder: Holder) {
+    self.holder = holder
+    super.init(frame: .zero)
+    sheet.wantsLayer = true
+    sheet.layer?.cornerRadius = Shape.window
+    sheet.layer?.cornerCurve = .continuous
+    sheet.layer?.borderWidth = 0.8
+  }
+  required init?(coder: NSCoder) { nil }
+  private static let mask: NSImage = {
+    let r = Shape.window
+    let image = NSImage(size: NSSize(width: r * 2 + 1, height: r * 2 + 1), flipped: false) {
+      NSBezierPath(roundedRect: $0, xRadius: r, yRadius: r).fill()
+      return true
+    }
+    image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+    image.resizingMode = .stretch
+    return image
+  }()
+  private func fill(_ view: NSView, in parent: NSView) {
+    view.frame = parent.bounds
+    view.autoresizingMask = [.width, .height]
+    parent.addSubview(view)
+  }
+  func apply(_ wanted: Material, _ skin: Skin) {
+    let material = wanted.effective
+    let look = Look.current
+    guard material != self.material || skin != self.skin || look != self.look else { return }
+    self.look = look
+    if material != self.material {
+      holder.removeFromSuperview()
+      sheet.removeFromSuperview()
+      wash.removeFromSuperview()
+      surface?.removeFromSuperview()
+      surface = nil
+      switch material {
+      case .glass, .soft:
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+          let glass = NSGlassEffectView()
+          glass.cornerRadius = Shape.window
+          glass.style = material == .glass ? .clear : .regular
+          #if compiler(>=6.4)
+          if #available(macOS 27.0, *) { glass.effectIsInteractive = material == .glass }
+          #endif
+          fill(glass, in: self)
+          fill(wash, in: self)
+          // Text stays above the glass, so fading the glass never fades the text.
+          fill(holder, in: self)
+          surface = glass
+        }
+        #endif
+      case .frosted:
+        let blur = NSVisualEffectView()
+        blur.material = .popover
+        blur.state = .active
+        blur.maskImage = Self.mask
+        fill(blur, in: self)
+        surface = blur
+        fill(sheet, in: self)
+        fill(wash, in: self)
+        fill(holder, in: self)
+      case .solid:
+        fill(sheet, in: self)
+        fill(wash, in: self)
+        fill(holder, in: self)
+      }
+    }
+    self.material = material
+    self.skin = skin
+    #if compiler(>=6.2)
+    if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
+      let soft = Material.softTint
+      glass.tintColor = material == .soft ? paint(skin.bg, skin.dark ? soft.dark : soft.light) : nil
+      glass.alphaValue = material == .glass ? look.opacity : 1
+    }
+    #endif
+    wash.apply(look, skin)
+    holder.glow(look)
+    sheet.layer?.backgroundColor = paint(skin.bg, material == .solid ? 1 : 0.55).cgColor
+    sheet.layer?.borderColor = paint(skin.border, material == .solid ? 1 : 0.7).cgColor
+  }
+}
+
+/// A candidate row inside another window, drawn by the same views as the real one.
+final class CandidateSample: NSView {
+  private let strip = StripView()
+  private lazy var holder = Holder(strip)
+  private lazy var backdrop = Backdrop(holder)
+  private var size = NSSize.zero
+  init() {
+    super.init(frame: .zero)
+    var f = Frame()
+    f.raw = "nihc"
+    let pool = ["你好", "拟好", "你", "呢"].enumerated().map { Entry(text: $1, engineIndex: $0) }
+    f.fit(pool)
+    f.display(pool, target: 0, column: 0, top: 0, expanded: false)
+    size = strip.layout(f, 340)
+    addSubview(backdrop)
+  }
+  override func layout() {
+    super.layout()
+    backdrop.frame = bounds
+    holder.pin()
+  }
+  required init?(coder: NSCoder) { nil }
+  override var intrinsicContentSize: NSSize { size }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  func show(_ skin: Skin) {
+    appearance = NSAppearance(named: skin.dark ? .darkAqua : .aqua)
+    strip.skin = skin
+    backdrop.apply(Look.current.material, skin)
+    holder.pin()
+  }
+}
+
+// A nonactivating panel keeps the text insertion point in the host.
 final class CandidatePanel {
   private let panel = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: true)
   private let strip = StripView()
+  private lazy var holder = Holder(strip)
+  private lazy var backdrop = Backdrop(holder)
+  private var shown = false
+  private var resizing = false
+  private var goal = NSRect.zero
+  // Outdated animation completions compare against these.
+  private var fade = 0
+  private var resize = 0
   private var screens: [(area: NSRect, safe: NSRect)] = []
   @objc private func resetScreens() { screens.removeAll() }
   init() {
@@ -194,17 +476,66 @@ final class CandidatePanel {
     panel.level = .popUpMenu
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-    panel.contentView = strip
+    panel.contentView = backdrop
     panel.isReleasedWhenClosed = false
   }
   func hide() {
-    panel.orderOut(nil)
     strip.select = nil
     strip.turn = nil
+    guard shown else { return }
+    shown = false
+    guard StripView.animates else {
+      panel.orderOut(nil)
+      return
+    }
+    panel.ignoresMouseEvents = true
+    fade += 1
+    let current = fade
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.11
+      panel.animator().alphaValue = 0
+    } completionHandler: { [weak self] in
+      guard let self, self.fade == current else { return }
+      self.panel.orderOut(nil)
+    }
+  }
+  // Appearing is immediate. Only leaving fades, so typing never waits for an effect.
+  private func appear() {
+    guard !shown else { return }
+    shown = true
+    fade += 1
+    panel.ignoresMouseEvents = false
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      panel.animator().alphaValue = 1
+    }
+    panel.alphaValue = 1
+    if !panel.isVisible { panel.orderFrontRegardless() }
+  }
+  private func place(_ target: NSRect, animated: Bool) {
+    guard target != goal || (!resizing && panel.frame != target) else { return }
+    goal = target
+    resize += 1
+    let current = resize
+    guard animated || resizing else {
+      panel.setFrame(target, display: false)
+      return
+    }
+    resizing = animated
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = animated ? 0.2 : 0
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+      panel.animator().setFrame(target, display: true)
+    } completionHandler: { [weak self] in
+      guard let self, self.resize == current else { return }
+      self.resizing = false
+      self.panel.invalidateShadow()
+    }
+    if !animated { panel.setFrame(target, display: false) }
   }
   func show(
-    _ f: Frame, at anchor: NSRect, skin: Skin, turn: @escaping (Bool) -> Void,
-    select: @escaping (Int) -> Void
+    _ f: Frame, at anchor: NSRect, skin: Skin, material: Material = Look.current.material,
+    turn: @escaping (Bool) -> Void, select: @escaping (Int) -> Void
   ) {
     let finding = KeyTiming.now()
     if screens.isEmpty {
@@ -212,12 +543,20 @@ final class CandidatePanel {
     }
     guard let safe = (screens.first { $0.area.contains(anchor.origin) } ?? screens.first)?.safe
     else { return }
+    if strip.skin != skin || panel.appearance == nil {
+      panel.appearance = NSAppearance(named: skin.dark ? .darkAqua : .aqua)
+    }
     strip.skin = skin
+    backdrop.apply(material, skin)
     strip.select = select
     strip.turn = turn
     KeyTiming.sample.screen = KeyTiming.ms(finding)
     let layoutStart = KeyTiming.now()
-    let size = strip.layout(f, min(safe.width, 1120))
+    // New keys replace the list at once. Only moving through the same list is animated.
+    let browsing = shown && strip.state.raw == f.raw && StripView.animates
+    let unfolding = browsing && strip.state.visibleRows.count != f.visibleRows.count
+    let size = strip.layout(f, min(safe.width, 1120), animated: browsing)
+    holder.pin()
     var pos = CGPoint(x: anchor.minX, y: anchor.minY - size.height - 4)
     if pos.y < safe.minY { pos.y = anchor.maxY + 4 }
     pos.x = min(max(pos.x, safe.minX), safe.maxX - size.width)
@@ -226,20 +565,19 @@ final class CandidatePanel {
     KeyTiming.sample.layout = KeyTiming.ms(layoutStart)
     let resizeStart = KeyTiming.now()
     if KeyTiming.fixedForTest { target.size.width = min(safe.width, 1000) }
-    if target != panel.frame { panel.setFrame(target, display: false) }
+    place(target, animated: unfolding)
     KeyTiming.sample.resize = KeyTiming.ms(resizeStart)
     let showStart = KeyTiming.now()
-    if !panel.isVisible { panel.orderFrontRegardless() }
+    appear()
     KeyTiming.sample.order = KeyTiming.ms(showStart)
   }
 }
 
 extension CandidatePanel {
   func snapshot(to path: String) throws {
-    guard let bitmap = strip.bitmapImageRepForCachingDisplay(in: strip.bounds) else {
+    guard let bitmap = strip.snapshot() else {
       throw CocoaError(.fileWriteUnknown)
     }
-    strip.cacheDisplay(in: strip.bounds, to: bitmap)
     try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     print(path, strip.bounds.size, strip.cells.count)
   }

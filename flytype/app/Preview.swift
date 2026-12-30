@@ -10,6 +10,7 @@ final class TrialText: NSTextView {
   let list = CandidatePanel()
   private let cursor = CursorContext()
   var skin = 0
+  var accent: HostTheme.Accent?
   private let replacement = NSRange(location: NSNotFound, length: 0)
   // The standalone trial has no IMK deactivation callback.
   private func leavingForLatin(_ event: NSEvent) -> Bool {
@@ -42,7 +43,9 @@ final class TrialText: NSTextView {
     }
     let engineTime = KeyTiming.now()
     KeyTiming.sample.context = KeyTiming.ms(start)
+    if busy { TypingPace.key() }
     let result = input.handle(key)
+    if result.handled && !busy { TypingPace.key() }
     KeyTiming.sample.engine = KeyTiming.ms(engineTime)
     if busy || result.handled { update(result) }
     if !result.handled { super.keyDown(with: event) }
@@ -74,7 +77,7 @@ final class TrialText: NSTextView {
       skin == 0
       ? HostTheme.adaptive(
         appearance: effectiveAppearance,
-        background: backgroundColor) : Skin.examples[skin - 1]
+        background: backgroundColor, accent: accent) : Skin.examples[skin - 1]
     KeyTiming.sample.theme = KeyTiming.ms(theming)
     list.show(
       f, at: anchor, skin: theme,
@@ -107,7 +110,7 @@ private final class WindowBackground: NSView {
 
 final class TrialWindow: NSObject, NSWindowDelegate {
   let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 710, height: 420),
+    contentRect: NSRect(x: 0, y: 0, width: 710, height: 460),
     styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
   let editor = TrialText(frame: NSRect(x: 0, y: 0, width: 646, height: 224))
   private func caption(_ text: String, y: CGFloat, size: CGFloat, bold: Bool = false) {
@@ -143,10 +146,10 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     window.delegate = self
     window.isReleasedWhenClosed = false
     window.center()
-    window.contentView = WindowBackground(frame: NSRect(x: 0, y: 0, width: 710, height: 420))
+    window.contentView = WindowBackground(frame: NSRect(x: 0, y: 0, width: 710, height: 460))
     window.title = "小鹤前文 · " + version
     window.titlebarAppearsTransparent = true
-    let emblem = NSImageView(frame: NSRect(x: 30, y: 355, width: 32, height: 32))
+    let emblem = NSImageView(frame: NSRect(x: 30, y: 395, width: 32, height: 32))
     emblem.image =
       NSImage(systemSymbolName: "feather", accessibilityDescription: "小鹤")
       ?? NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "小鹤")
@@ -155,7 +158,7 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     window.contentView?.addSubview(emblem)
     let title = NSTextField(labelWithString: "小鹤前文")
     title.font = .systemFont(ofSize: 22, weight: .semibold)
-    title.frame = NSRect(x: 70, y: 354, width: 230, height: 34)
+    title.frame = NSRect(x: 70, y: 394, width: 230, height: 34)
     window.contentView?.addSubview(title)
     #if MIXED
     window.title = "小鹤 · 模型对比（数字选词）"
@@ -163,20 +166,43 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     guard editor.input?.modelCount == 3 else { smokeFailure("missing comparison checkpoint") }
     let selector = NSSegmentedControl(labels: ["当前版 778 万", "联合解码", "大型 1579 万"],
       trackingMode: .selectOne, target: self, action: #selector(changeModel(_:)))
-    selector.frame = NSRect(x: 285, y: 355, width: 396, height: 32)
+    selector.frame = NSRect(x: 285, y: 395, width: 396, height: 32)
     selector.selectedSegment = 0
     selector.refusesFirstResponder = true
     window.contentView?.addSubview(selector)
-    caption("切到 ABC 输入，按空格前可点上方按钮切换模型，同一串按键无需重打。", y: 318, size: 13)
+    caption("切到 ABC 输入，按空格前可点上方按钮切换模型，同一串按键无需重打。", y: 358, size: 13)
     #else
-    caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 318, size: 13)
+    caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 358, size: 13)
     let menu = NSSegmentedControl(
-      labels: ["自动"] + Skin.examples.map(\.name), trackingMode: .selectOne, target: self,
+      labels: ["跟随应用"] + Skin.examples.map(\.name), trackingMode: .selectOne, target: self,
       action: #selector(change(_:)))
-    menu.frame = NSRect(x: 405, y: 355, width: 276, height: 32)
+    menu.frame = NSRect(x: 385, y: 395, width: 296, height: 32)
     menu.selectedSegment = 0
     window.contentView?.addSubview(menu)
     #endif
+    hosts.frame = NSRect(x: 28, y: 314, width: 260, height: 28)
+    hosts.addItem(withTitle: "模拟应用")
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+      guard let id = app.bundleIdentifier, let name = app.localizedName else { continue }
+      let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+      item.representedObject = id
+      let icon = app.icon?.copy() as? NSImage
+      icon?.size = NSSize(width: 16, height: 16)
+      item.image = icon
+      hosts.menu?.addItem(item)
+    }
+    let settings = NSButton(
+      title: "设置…", image: NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil) ?? NSImage(),
+      target: self, action: #selector(openSettings(_:)))
+    settings.imagePosition = .imageLeading
+    settings.bezelStyle = .rounded
+    settings.frame = NSRect(x: 583, y: 312, width: 100, height: 32)
+    window.contentView?.addSubview(settings)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(lookChanged), name: Look.changed, object: nil)
+    hosts.target = self
+    hosts.action = #selector(changeHost(_:))
+    window.contentView?.addSubview(hosts)
     let sc = NSScrollView(frame: NSRect(x: 30, y: 75, width: 650, height: 230))
     sc.hasVerticalScroller = true
     sc.borderType = .noBorder
@@ -274,6 +300,21 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     editor.skin = sender.selectedSegment
     window.makeFirstResponder(editor)
     if editor.input?.frame.composing == true { editor.update(Effect()) }
+  }
+  private let hosts = NSPopUpButton()
+  @objc func openSettings(_ sender: Any) {
+    SettingsPanel.shared.open(SettingsScope(accent: editor.accent))
+    window.makeFirstResponder(editor)
+  }
+  @objc private func lookChanged() { refresh() }
+  private func refresh() {
+    window.makeFirstResponder(editor)
+    if editor.input?.frame.composing == true { editor.update(Effect()) }
+  }
+  @objc func changeHost(_ sender: NSPopUpButton) {
+    editor.accent = HostTheme.accent(for: sender.selectedItem?.representedObject as? String)
+    SettingsPanel.shared.follow(SettingsScope(accent: editor.accent))
+    refresh()
   }
   func windowDidResignKey(_ notification: Notification) {
     editor.finish()

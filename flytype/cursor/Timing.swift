@@ -40,3 +40,14 @@ struct KeyTiming: Codable {
     return result
   }
 }
+
+/// Between keys the cores clock down, and the next key then takes several times longer.
+/// Hold the clock only during active typing, and never in Low Power Mode.
+enum TypingPace {
+  static let hold: UInt64 = 600_000_000
+  static func key() {
+    guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+    keep_warm(hold)
+  }
+  static func rest() { keep_warm(0) }
+}

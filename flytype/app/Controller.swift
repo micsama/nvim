@@ -20,7 +20,8 @@ final class FlyInputController: IMKInputController {
   private var recent = RecentCommits()
   private var pane: CandidatePanel?
   private var host: String?
-  private var accent: NSColor?
+  private var accent: HostTheme.Accent?
+  private var tone = Tone.auto
   private var currentStyle = HostTheme.style(for: nil)
   override func activateServer(_ sender: Any!) {
     super.activateServer(sender)
@@ -28,13 +29,15 @@ final class FlyInputController: IMKInputController {
     recent = RecentCommits()
     if id != host {
       host = id
-      accent = nil
-      if let id, !id.isEmpty {
-        let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first
-        accent = HostTheme.tint(app?.icon)
-      }
+      accent = HostTheme.accent(for: id)
     }
     currentStyle = HostTheme.style(for: host)
+    tone = HostTheme.tone(for: host)
+    Look.reload()
+    NotificationCenter.default.removeObserver(self, name: Look.changed, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(lookChanged), name: Look.changed, object: nil)
+    SettingsPanel.shared.follow(scope)
   }
   private var noRange: NSRange { NSRange(location: NSNotFound, length: 0) }
   // Use the default IMK event mask. macOS handles Caps Lock and ends composition.
@@ -69,7 +72,9 @@ final class FlyInputController: IMKInputController {
     }
     let engineTime = KeyTiming.now()
     KeyTiming.sample.context = KeyTiming.ms(start)
+    if busy { TypingPace.key() }
     let effect = engine.handle(key)
+    if effect.handled && !busy { TypingPace.key() }
     KeyTiming.sample.engine = KeyTiming.ms(engineTime)
     if !effect.handled { recent.pass(key) }
     if busy || effect.handled { apply(effect, to: client) }
@@ -82,6 +87,7 @@ final class FlyInputController: IMKInputController {
     let markTime = KeyTiming.now()
     if !effect.text.isEmpty {
       client.insertText(effect.text, replacementRange: noRange)
+      spot = nil
       KeyTiming.sample.insert = KeyTiming.ms(markTime)
       recent.note(effect.text, limit: engine.contextLength)
     }
@@ -95,7 +101,32 @@ final class FlyInputController: IMKInputController {
     KeyTiming.sample.marked = KeyTiming.ms(markTime)
     display(f, client)
   }
+  // The host answers caret queries synchronously, and can take longer than the rest of the key.
+  // The start of a composition rarely moves, so ask once and confirm after the list is on screen.
+  private typealias Spot = (anchor: NSRect, attributes: [AnyHashable: Any]?)
+  private var spot: Spot?
+  private var asked = 0
+  private func locate(_ client: IMKTextInput) -> Spot {
+    var anchor = NSRect.zero
+    let attributes = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &anchor)
+    return (anchor, attributes)
+  }
+  private func confirmSpot(_ client: IMKTextInput) {
+    asked += 1
+    let current = asked
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+      guard let self, self.asked == current, let old = self.spot, !IsSecureEventInputEnabled(),
+        let f = self.engine?.frame, f.composing
+      else { return }
+      let new = self.locate(client)
+      guard self.asked == current, new.anchor.height > 0, new.anchor != old.anchor else { return }
+      self.spot = new
+      self.display(f, client)
+    }
+  }
   private func hideLists() {
+    spot = nil
+    asked += 1
     Self.sharedList?.hide()
     pane?.hide()
   }
@@ -106,8 +137,9 @@ final class FlyInputController: IMKInputController {
     }
     if currentStyle >= 0 || f.expanded {
       let locating = KeyTiming.now()
-      var anchor = NSRect.zero
-      let attributes = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &anchor)
+      let known = spot
+      var (anchor, attributes) = known ?? locate(client)
+      if known == nil, anchor.height > 0 { spot = (anchor, attributes) }
       // Some hosts do not supply caret geometry. Use the native panel's location if available.
       if f.expanded && anchor.height <= 0, let bounds = systemList?.candidateFrame(),
         bounds.height > 0
@@ -126,7 +158,7 @@ final class FlyInputController: IMKInputController {
             appearance: NSApp.effectiveAppearance,
             background: attributes?[NSAttributedString.Key.backgroundColor.rawValue] as? NSColor,
             foreground: attributes?[NSAttributedString.Key.foregroundColor.rawValue] as? NSColor,
-            accent: accent)
+            accent: accent, tone: tone)
         KeyTiming.sample.theme = KeyTiming.ms(theming)
         pane?.show(
           f, at: anchor, skin: skin,
@@ -137,6 +169,7 @@ final class FlyInputController: IMKInputController {
         ) { [weak self] position in
           self?.choose(position, visible: true)
         }
+        confirmSpot(client)
         return
       }
     }
@@ -170,10 +203,12 @@ final class FlyInputController: IMKInputController {
     apply(e, to: c)
   }
   override func deactivateServer(_ sender: Any!) {
+    NotificationCenter.default.removeObserver(self, name: Look.changed, object: nil)
     commitComposition(sender)
     recent = RecentCommits()
     engine?.leaveClient()
     hideLists()
+    TypingPace.rest()
     super.deactivateServer(sender)
   }
   override func inputControllerWillClose() {
@@ -181,44 +216,39 @@ final class FlyInputController: IMKInputController {
     engine?.leaveClient()
     super.inputControllerWillClose()
   }
-  private func style(_ n: Int) {
-    HostTheme.set(n, for: host)
-    currentStyle = n
-    if let f = engine?.frame, let c = client() { display(f, c) }
+  private var scope: SettingsScope {
+    SettingsScope(host: host, accent: accent, about: about)
   }
-  @objc func nativeStyle(_ sender: Any) { style(-1) }
-  @objc func autoStyle(_ sender: Any) { style(0) }
-  @objc func blueStyle(_ sender: Any) { style(1) }
-  @objc func greenStyle(_ sender: Any) { style(2) }
-  @objc func darkStyle(_ sender: Any) { style(3) }
-  @objc func toggleLearning(_ sender: Any) { PersonalLexicon.live.enabled.toggle() }
-  @objc func forgetTerm(_ sender: NSMenuItem) {
-    guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
-    PersonalLexicon.live.forget(pair[1], keys: pair[0])
+  @objc func openSettings(_ sender: Any) { SettingsPanel.shared.open(scope) }
+  @objc private func lookChanged() {
+    currentStyle = HostTheme.style(for: host)
+    tone = HostTheme.tone(for: host)
+    guard let f = engine?.frame, f.composing, let c = client() else { return }
+    display(f, c)
+  }
+  private var offered: (keys: String, text: String)?
+  @objc func forgetTerm(_ sender: Any) {
+    guard let offered else { return }
+    PersonalLexicon.live.forget(offered.text, keys: offered.keys)
   }
   @objc func toggleFeedback(_ sender: Any) { FeedbackLog.live?.enabled.toggle() }
-  @objc func showFeedback(_ sender: Any) {
-    guard let log = FeedbackLog.live else { return }
-    do {
-      try log.prepare()
-      NSWorkspace.shared.open(log.folder)
-    } catch { NSAlert(error: error).runModal() }
-  }
+  // Only the everyday actions. Everything else lives on the settings page.
   override func menu() -> NSMenu! {
     let menu = NSMenu()
-    menu.addItem(
-      withTitle: host?.isEmpty == false ? "当前应用的候选窗" : "默认候选窗", action: nil, keyEquivalent: "")
-    let actions = [
-      #selector(nativeStyle(_:)), #selector(autoStyle(_:)), #selector(blueStyle(_:)),
-      #selector(greenStyle(_:)),
-      #selector(darkStyle(_:)),
-    ]
-    for (i, name) in (["系统候选窗", "自动配色"] + Skin.examples.map(\.name)).enumerated() {
-      let item = menu.addItem(withTitle: name, action: actions[i], keyEquivalent: "")
-      item.target = self
-      item.state = HostTheme.style(for: host) == i - 1 ? .on : .off
+    let words = PersonalLexicon.live
+    offered = words.enabled && !IsSecureEventInputEnabled() ? words.latest.map { ($0.keys, $0.text) } : nil
+    if let offered {
+      menu.addItem(
+        withTitle: "忘记最近学习的「" + offered.text + "」", action: #selector(forgetTerm(_:)), keyEquivalent: "")
+        .target = self
     }
-    menu.addItem(.separator())
+    let log = menu.addItem(withTitle: "记录选词和前文", action: #selector(toggleFeedback(_:)), keyEquivalent: "")
+    log.target = self
+    log.state = FeedbackLog.live?.enabled == true ? .on : .off
+    menu.addItem(withTitle: "设置…", action: #selector(openSettings(_:)), keyEquivalent: "").target = self
+    return menu
+  }
+  private var about: String {
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     let model = engine?.currentModel ?? "未加载"
@@ -234,29 +264,6 @@ final class FlyInputController: IMKInputController {
     case "lattice-library": name = "library + gated（教材与诗文）"
     default: name = model
     }
-    menu.addItem(withTitle: "小鹤前文 " + version + " · " + name, action: nil, keyEquivalent: "")
-    let store = PersonalLexicon.live
-    let learn = menu.addItem(
-      withTitle: "本机个人词库与主动选词学习", action: #selector(toggleLearning(_:)), keyEquivalent: "")
-    learn.target = self
-    learn.state = store.enabled ? .on : .off
-    if store.failed {
-      menu.addItem(withTitle: "个人词库读写失败，已暂停", action: nil, keyEquivalent: "")
-    } else if store.enabled, !IsSecureEventInputEnabled(), let last = store.latest {
-      let forget = menu.addItem(
-        withTitle: "忘记最近学习的「" + last.text + "」", action: #selector(forgetTerm(_:)), keyEquivalent: "")
-      forget.representedObject = [last.keys, last.text]
-      forget.target = self
-    }
-    let toggle = menu.addItem(
-      withTitle: "记录本机选词和前文", action: #selector(toggleFeedback(_:)), keyEquivalent: "")
-    toggle.target = self
-    toggle.state = FeedbackLog.live?.enabled == true ? .on : .off
-    if FeedbackLog.live?.errorMessage != nil {
-      menu.addItem(withTitle: "日志写入失败，已暂停", action: nil, keyEquivalent: "")
-    }
-    menu.addItem(withTitle: "打开反馈日志…", action: #selector(showFeedback(_:)), keyEquivalent: "")
-      .target = self
-    return menu
+    return "小鹤前文 " + version + " · " + name
   }
 }
