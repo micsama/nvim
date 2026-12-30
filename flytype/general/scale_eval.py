@@ -9,16 +9,20 @@ from general.scale import CACHE
 from general.typing_test import BUILD, OUT, read
 
 
+def decode(resources, queries, checker=BUILD / "CursorCheck"):
+    entries = "".join(left + "\t" + keys + "\n" for left, keys in queries)
+    result = subprocess.run([checker, resources, "--decode"], input=entries,
+                            text=True, capture_output=True, check=True)
+    return [json.loads(row) for row in result.stdout.splitlines()]
+
+
 def evaluate(resources, cases):
     accepted = defaultdict(set)
     for group, left, keys, text in cases:
         accepted[group, left, keys].add(text)
     metrics = defaultdict(Counter)
-    inputs = "".join(left + "\t" + keys + "\n" for _, left, keys in accepted)
-    output = subprocess.run([BUILD / "CursorCheck", resources, "--decode"], text=True,
-                            input=inputs, capture_output=True, check=True)
-    for ((group, _, _), targets), row in zip(accepted.items(), output.stdout.splitlines(), strict=True):
-        candidates = json.loads(row)
+    output = decode(resources, ((left, keys) for _, left, keys in accepted))
+    for ((group, _, _), targets), candidates in zip(accepted.items(), output, strict=True):
         counts = metrics[group]
         counts["total"] += 1
         counts["top1"] += bool(targets.intersection(candidates[:1]))
