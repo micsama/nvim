@@ -10,7 +10,7 @@
 
 光标左边的「今天」和在 `jbtmwom` 中已经选好的「今天」用同样的方式输入模型。前者直接读光标前的字，后者来自本次组字。两者可以拼接，推理时保留末尾最多八个连续的已知汉字。余下的 `wom` 才需要转换。尚未选定任何字时，`jbtmwom` 整串都要解码。
 
-1. **主模型 `cursor-modern`** 使用宽度 256 的卷积网络和四层双向 Transformer，共 7,781,090 个参数。输入是固定汉字和待转换音节，输出是每个待选位置上各个字的分数。教材版训练先划分原句，再在每轮随机选择左右边界。20% 保留整句，其余窗口一半去掉末键。前文只参与编码，损失只计算待转换位置，右侧未输入的字不可见。现代中文版在此基础上[增加对话与技术文本续训一轮](#现代中文增量)。
+1. **现代中文基线 `cursor-modern`** 使用宽度 256 的卷积网络和四层双向 Transformer，共 7,781,090 个参数。输入是固定汉字和待转换音节，输出是每个待选位置上各个字的分数。教材版训练先划分原句，再在每轮随机选择左右边界。20% 保留整句，其余窗口一半去掉末键。前文只参与编码，损失只计算待转换位置，右侧未输入的字不可见。现代中文版在此基础上[增加对话与技术文本续训一轮](#现代中文增量)。
 2. **联合解码器 `lattice-half`** 冻结主模型，用一阶 CRF 学习相邻字的搭配。每个音节最多保留 8 个候选读音，相邻位置的隐藏状态控制 32 维转移分数。逐字分与转移分相加，用 Viterbi 搜索整句。每个末读音保留三条路径，最后按文字去重。单字直接使用逐字分。
 3. **有前文时** 分别用带前文和空前文的输入计算逐字分与门控所需的隐藏状态，再按 75% 和 25% 混合。无前文时只算一次。前文相同、剩余按键相同时，光标前文与分段选字的结果应相同。
 
@@ -36,13 +36,29 @@
 
 以上分数用于排序，没有概率含义。原始字母和图标没有中文模型分。训练和离线回放均不加载用户的个人词库。
 
+### 可选的常用词重排
+
+Python 参考排序和导出均用 `--words` 开启。先运行 `python -m general.common_words`，生成 `private/scale-data/common-words.txt`。每行一个 2–6 字中文词，共 71,851 个。jieba 频次至少 20 才收录，导出不带词频。导出时一并复制 jieba 许可。
+
+每条完整候选按不重叠的最优分词累计 `common = 0.6 × Σ(词长 − 1)`。未收录的字可以跳过。先保留每个末读音的三条路径，合并重复文字，补齐公开词句，再按 `base + phrase + common` 排序，同分看 `raw`。常用词自身不补候选。两种词表都开启时，模型名后缀为 `-common-phrases`。Swift 端接入后用同一份词表和参考结果检查首选。
+
+```sh
+python -m general.common_words
+trial=$(mktemp -d build/common.XXXXXX)
+python general/export.py --cursor --checkpoint private/cursor-modern --lattice private/lattice-half --phrases --words --out "$trial"
+cp cursor/assets/readings.json "$trial/"
+python -m general.joint_eval phrases --encoder modern --words --replay > "$trial/reference.tsv"
+```
+
+换主模型时省略 `--words`。训练名中的 `modern-words` 指训练窗口按词边界切分，与运行时常用词加分相互独立。
+
 ### 置信度与部分解码
 
 对整句首选的每个前缀，用后向动态规划累加候选图中所有共享这个开头的路径概率。末字半码时，同一汉字的多个读音合并计算。概率只在保留的候选图中归一化，尚未用真实输入校准。
 
-对整句首选，依次算出已确定前面各字时，下一个字的条件概率。从两个字开始，找到第一个断点，使前面各字中最低的条件概率仍比下一字高出至少 20 个百分点。前缀整体概率没有下限。例如前文「这些」后输入 `dsxihcwuhjyi`，现代中文版对「东」「西」「毫」的条件概率约为 99.9%、99.7%、57.0%，所以第二项可以选「东西」。
+自 `1f014ae` 起，首选整句固定，其余整句和前缀共用最多两个位置。先扣除已展示的更长候选覆盖的概率，再考虑这次选择能省下的字数。温度为 1.5，门槛随句长变化，详见[候选展示方案](../PLAN.md#1-候选展示不臃肿)。展示策略与本轮的主模型对照分开验收。
 
-前缀的 `raw` 只覆盖已消费部分，展示分为整句首选的 `final + ln(mass)`，不会超过整句首选。`score.boundary.mass` 和 `next` 记录断点两侧的累计概率。`weakest` 和 `continuation` 记录这个断点实际比较的两个条件概率。选定后只消耗对应按键，剩下的部分用新的前文重新解码。
+前缀的 `raw` 只覆盖已消费部分，展示分为整句首选的 `final + ln(mass)`，不会超过整句首选。`score.boundary.mass` 和 `next` 记录这个前缀和再多一个字的累计概率。选定后只消耗对应按键，剩下的部分用新的前文重新解码。
 
 ## 教材版与半码增强
 
@@ -108,6 +124,26 @@ bash build-cursor.sh --phrases --check
 ```
 
 54,026 条精选记录中，三字及以上的成语、题名、名句和诗文按全码和末字半码分别统计，导出 104,304 个键串。每个收录答案有一次初始计数，再计入日常语料中的出现次数。其他同码写法合并计数，只影响权重。按 `log(1 + 次数)` 归一化，仅导出收录的词句和分值。个人反馈不进入统计表。
+
+## 固定评测集 v1
+
+[分组、查重和 0.2.12 基线](../results/benchmark-v1.md)。平时用开发集选参数，定版时才跑测试集，本机主动改选另算。公开样本和本机快照都在 `private/benchmark-v1/`。回放直接读整串候选，展示调整另外用 `--predict` 检查。
+
+已经生成过样本时直接运行以下命令。假定 `build/CursorCheck` 已编译，下面导出同一主模型和解码器，不加载个人词和公开词表。
+
+```sh
+shasum -a 256 -c data/benchmark-v1.sha256
+python -m general.check_benchmark
+base=$(mktemp -d build/benchmark.XXXXXX)
+python general/export.py --cursor --checkpoint private/cursor-modern --lattice private/lattice-half --out "$base"
+cp cursor/assets/readings.json "$base/"
+python -m general.benchmark_eval "$base"
+python -m general.benchmark_eval "$base" --split local
+```
+
+验收用 `--split test`。对照词表时给导出命令加 `--phrases`，用独立目录。用 `--baseline "$base"` 同时统计救回和改错的首选。两次回放用同一份原生程序，可用 `--checker 路径` 指定。每条样本含 `group`、`left`、`keys` 和可接受的 `targets`。前三与首选均以整段匹配为准。
+
+新机器首次生成公开快照时，准备[教材版](#从原始语料准备)、[现代中文增量](#现代中文增量)和 `private/cursor-modern/config.json`，保留 LCCC 的验证与测试分片、DuLeMon 原包和 MDN 压缩包。运行 `python -m general.benchmark` 后按上面校验。只在本机从[已复核快照](#固定日常输入与主动选词)提取第四组，用 `python -m general.benchmark --local benchmark-v1`。两条生成命令都保留已存在的文件。新训练数据也要按可见前文和答案查重，`general.benchmark.matches` 可直接传入新增的文本迭代器。
 
 ## 公开回放
 
@@ -222,6 +258,103 @@ python -m general.scale_eval "$trial" --local
 
 这组命令只做离线回放。单独检查公开语料里本来就出现过的验证答案，区分记忆和泛化。用户对话、私人词库、验证集都不参与本次训练。
 
+### 分词滑窗对照
+
+`modern-words` 从同一个 `cursor-balanced` 续训，沿用 `modern` 的语料、学习率、窗口长度分布和末字省键比例。唯一的采样改动是移动起点。非整句样本用本地 jieba 词频表做动态规划分词，优先取长度相同、两端都在词边界的最近窗口。等距时优先保留更多前文。如果找不到这种窗口，就从词首打到词中，模拟仍在输入的状态。原有字音对齐保持不变。分词只用于构造训练数据，输入法运行时不需要分词器。
+
+[窗口对照结果](../results/benchmark-v1.md#分词滑窗)。用 `python -m general.check_windows` 运行自检，`python -m general.train --experiment modern-words` 启动独立实验。产物在 `private/cursor-modern-words/`。评测沿用[固定评测集](#固定评测集-v1)的导出命令，将 `--checkpoint` 改为 `private/cursor-modern-words`，仍用 `private/lattice-half`。
+
+### 同一窗口的全码与半码
+
+`python -m general.train --experiment modern-pairs` 从教材版权重开始，复用 `modern-words` 的分词滑窗。每段只切一次，保留抽到的输入，再补一份末键状态相反的输入。两份的前文、预测范围和目标汉字相同。全码按音节学习，半码按末字首键学习。相同半码对应的不同真实答案分别参与训练，没有要求两种输入的首选相同。
+
+每步最多 128 个原始片段、256 条输入。与 `modern-words` 相比，片段和更新步数保持一致，模型处理的输入条数翻倍。样本按批生成。权重单独写到 `private/cursor-modern-pairs/`，用同一个 `lattice-half` 对照。[样本核验结果](../results/benchmark-v1.md#全码与半码配对)
+
+### 合并两种滑窗的权重
+
+`python -m general.average words` 或 `python -m general.average pairs` 将旧版 `cursor-modern` 与指定实验的同名参数等权平均。两个模型都从同一份 `cursor-balanced` 训练一轮，配置和字码顺序相同。先按 FP32 求均值，再以 FP16 保存为 `private/cursor-modern-mean-words` 或 `private/cursor-modern-mean-pairs`。应用端仍只有一份编码器，解码器不变。导出时指定该目录，参考回放使用对应的 `--encoder modern-mean-words` 或 `--encoder modern-mean-pairs`。
+
+### 对话扩充、模型容量和联合训练
+
+[开发集对照结果](../results/benchmark-v1.md#对话扩充与模型容量)。先准备现代中文语料、固定评测集 v1、`cursor-modern-mean-pairs` 和 `lattice-half`。旧的 `train.part` 仍用于复现原始快照。下面的命令下载同一版本的两个完整训练分片，分片 1 会排除分片 0 已接受的文本。
+
+```sh
+python -m general.lccc 0
+python -m general.lccc 1
+shasum -a 256 -c data/lccc-full.sha256
+python -m general.check_fit
+```
+
+按原对话切分短句，剔除重复文本、预留按键、字音表无法表示的组合，以及包含公开评测可见前文和答案的文本。新增原文、编码数组、模型和逐例命中标记留在本机。仅训练分片参与续训。相同键串可以保留不同文本。
+
+以下命令生成独立的实验目录。每组使用相同的 262,144 个源行位置、长度和随机种子。每个窗口各生成一份全码和一份末字半码。每步至多 128 对，前文不计损失。用已构建的同一个 `build/CursorCheck` 回放。
+
+```sh
+run=$(mktemp -d private/capacity.XXXXXX)
+for source in old mix matched; do
+  python -m general.fit "$run/$source" --data "$source" --objective chars
+  python -m general.fit "$run/$source-separate" --data "$source" --objective edges --after "$run/$source"
+  python -m general.fit "$run/$source-joint" --data "$source" --objective joint
+done
+for source in old mix; do
+  python -m general.fit "$run/$source-crf" --data "$source" --objective edges
+  python -m general.fit "$run/$source-deep" --data "$source" --objective chars --deepen
+done
+for size in 16384 65536; do
+  python -m general.fit "$run/edges-$size" --data old --objective edges --take "$size"
+done
+for model in private/cursor-modern-mean-pairs "$run"/*; do
+  python -m general.fit_eval "$model" --out "$run/results"
+done
+for model in private/cursor-modern-mean-pairs "$run/old" "$run/mix" "$run/matched"; do
+  python -m general.fit_eval "$model" --no-crf --out "$run/results"
+done
+for k in 4 6; do
+  python -m general.fit_eval private/cursor-modern-mean-pairs --top-k "$k" --out "$run/results"
+done
+python -m general.check_search private/cursor-modern-mean-pairs --reference "$run/results/cursor-modern-mean-pairs-dev.bits"
+```
+
+- `old` 只取原语料。`mix` 将约一半源行替换成同长度的新对话。`matched` 只替换原来的 LCCC 行。新对话从两个分片按长度无放回抽取。`full` 另用于遍历全部新旧行一轮，忽略 `--rows`，来源比例会随数据量改变。
+- `chars` 只更新逐字模型，`edges` 只更新 CRF。`--after` 指定先练好的逐字模型。`joint` 同时更新两者。AdamW 的学习率分别为 0.00002 和 0.0001。每个可训练组件更新 2,058 次，两阶段各训练一遍。`--take` 只使用抽样序列的前 N 行，单独比较 CRF 续训量。
+- 联合训练将每个位置的真实读音和其余最高的七个读音组成候选图。整句负对数似然占 75%，完整音节桶的逐字交叉熵占 25%。两项都参与主模型更新，固定前文和填充不计入转移。选择前八个读音的离散操作不求导。不同真实写法按各自出现的训练样本学习。
+- `--deepen` 在四层网络末尾增加两层，初始残差为零。自检验证扩容前后的输出、半码标签和小图枚举的损失及梯度。
+- `fit_eval` 关闭词表和个性化，保留 75% 有前文与 25% 空前文的推理混合。`--no-crf` 仅将转移分置零。`check_search` 使用同一打分函数对比保留前八个读音和保留全部读音的最优路径。
+
+### 复现平均权重与成语诗文版
+
+模型标识为 `lattice-modern-mean-pairs-phrases`。[验收结果与自检差异](../results/benchmark-v1.md#最终验收)。`bash build-cursor.sh --modern` 已改用平均权重并启用常用词。以下命令可在独立目录核对不含常用词的版本。假定已生成 `private/cursor-modern-mean-pairs`，并且已有基线应用及检查工具。
+
+```sh
+stage=$(mktemp -d build/paired.XXXXXX)
+ditto build/FlyCursor.app "$stage/FlyCursor.app"
+cp build/Register build/安装小鹤.command "$stage/"
+res="$stage/FlyCursor.app/Contents/Resources"
+python general/export.py --cursor --checkpoint private/cursor-modern-mean-pairs --lattice private/lattice-half --phrases --out "$res"
+codesign --force --sign - "$stage/FlyCursor.app"
+codesign --verify --deep --strict "$stage/FlyCursor.app"
+python -m general.joint_eval phrases --encoder modern-mean-pairs --replay | build/CursorCheck "$res" --parity
+python -m general.check_prefix "$res"
+```
+
+上述命令只生成和核对应用。`--parity` 只核对码表和逐键首选，完整的交互自检另跑 `build/CursorCheck "$res" </dev/null`。确认要安装时运行 `bash "$stage/安装小鹤.command"`。
+
+## 中英混打离线评测
+
+[评测集和结果](../results/mixed-v1.md)。准备固定评测集 v1 后，首次运行 `python -m general.mixed_benchmark` 生成公开快照，已有快照不要重复生成。分段模型只看按键，无需汉字前文。先排除所有评测输入，再生成训练标签。
+
+```sh
+shasum -a 256 -c data/mixed-v1.sha256
+python -m general.mixed
+python -m general.check_mixed
+python -m general.script_model --architecture attention
+python -m general.script_model --architecture technical
+python -m general.decode_mixed --architecture attention --split dev
+python -m general.decode_mixed --architecture technical --split dev
+```
+
+先看 `han` 组的 `false_english / n`。其他组用 `mask / n` 比较整个分段结果，分别回放保留大小写和全部小写的实际按键。定版后换成 `--split test`，附加 `--resources 路径` 用 `build/CursorCheck` 解码预测出的中文段，报告 `exact` 与忽略大小写后的 `ignore_case`。Python 只计分段耗时，不能代表输入法端到端按键耗时。
+
 ## 全量扩容与动态滑窗
 
 这是保留的实验路线。与当前应用的[对照结果](../results/scale.md)显示，扩容后成语和诗文记忆改善，日常输入退步。实验固定字表与 `lattice-prefix`，只更新主模型。需要原始语料、教材章节和上文的教材版训练产物。
@@ -244,7 +377,7 @@ python -m general.train --experiment library-control
 
 | 构建参数 | 主模型 | 解码器与词表 |
 |---|---|---|
-| `--modern` | modern | half + 成语诗文，当前试用 |
+| `--modern` | modern | half + 成语诗文，现代中文基线 |
 | `--phrases` | balanced | half + 成语诗文，教材版对照 |
 | `--gated-half` | balanced | half，无公开词表 |
 | `--gated` | balanced | gated，半码续训前 |
