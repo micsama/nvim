@@ -20,40 +20,16 @@ enum Material: Int, CaseIterable, Codable {
   }
 }
 
-enum Tone: Int {
+enum Tone: Int, Codable {
   case auto, light, dark
 }
 
-// 0 is adaptive, 1...3 are the fixed palettes, -1 uses IMKCandidates.
+/// Colors for the application being typed in. There is nothing to set per application.
 enum HostTheme {
-  // An icon without a dominant color gets graphite, not the system accent.
-  enum Accent {
-    case color(NSColor)
-    case neutral
-  }
-
-  static func style(for host: String?, defaults: UserDefaults = .standard) -> Int {
-    let appKey = host.flatMap { $0.isEmpty ? nil : "theme." + $0 }
-    let key = appKey.flatMap { defaults.object(forKey: $0) == nil ? nil : $0 } ?? "skin"
-    guard defaults.object(forKey: key) != nil else {
-      return 0
-    }
-    let value = defaults.integer(forKey: key)
-    return (-1...Skin.examples.count).contains(value) ? value : 0
-  }
-
-  static func set(_ style: Int, for host: String?, defaults: UserDefaults = .standard) {
-    let key = host.flatMap { $0.isEmpty ? nil : "theme." + $0 } ?? "skin"
-    defaults.set(style, forKey: key)
-  }
-
-  static func tone(for host: String?, defaults: UserDefaults = .standard) -> Tone {
-    guard let host, !host.isEmpty else { return .auto }
-    return Tone(rawValue: defaults.integer(forKey: "tone." + host)) ?? .auto
-  }
-  static func set(_ tone: Tone, for host: String?, defaults: UserDefaults = .standard) {
-    guard let host, !host.isEmpty else { return }
-    defaults.set(tone.rawValue, forKey: "tone." + host)
+  /// What the icon settles. No color means graphite, not the system accent.
+  struct Accent {
+    var color: NSColor?
+    var dark = false
   }
 
   private static var accents: [String: Accent] = [:]
@@ -86,11 +62,13 @@ enum HostTheme {
     var weights = [CGFloat](repeating: 0, count: count)
     var sums = [SIMD3<Double>](repeating: .zero, count: count)
     var opaque: CGFloat = 0
+    var black: CGFloat = 0
     for y in 0..<side {
       for x in 0..<side {
         guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.7
         else { continue }
         opaque += 1
+        if luminance(c) < 0.05 { black += 1 }
         guard c.saturationComponent > 0.25, c.brightnessComponent > 0.3 else { continue }
         let i = Int((c.hueComponent * CGFloat(count)).rounded()) % count
         let w = c.saturationComponent * c.brightnessComponent
@@ -99,17 +77,19 @@ enum HostTheme {
       }
     }
     guard opaque > 0 else { return nil }
+    let dark = black > opaque * 0.5
     // A hue near a bucket edge is split in two, so judge each with its neighbors.
     func near(_ i: Int) -> [Int] { [(i + count - 1) % count, i, (i + 1) % count] }
     func mass(_ i: Int) -> CGFloat { near(i).reduce(0) { $0 + weights[$1] } }
     guard let best = weights.indices.max(by: { mass($0) < mass($1) }), mass(best) > opaque * 0.05
-    else { return .neutral }
+    else { return Accent(dark: dark) }
     let mean = near(best).reduce(SIMD3<Double>.zero) { $0 + sums[$1] } / Double(mass(best))
     let c = NSColor(srgbRed: mean.x, green: mean.y, blue: mean.z, alpha: 1)
-    return .color(
-      NSColor(
+    return Accent(
+      color: NSColor(
         colorSpace: .sRGB, hue: c.hueComponent, saturation: min(1, max(0.72, c.saturationComponent * 1.25)),
-        brightness: min(1, max(0.7, c.brightnessComponent * 1.08)), alpha: 1))
+        brightness: min(1, max(0.7, c.brightnessComponent * 1.08)), alpha: 1),
+      dark: dark)
   }
 
   private static func luminance(_ c: NSColor) -> CGFloat {
@@ -122,14 +102,16 @@ enum HostTheme {
 
   static func adaptive(
     appearance: NSAppearance, background: NSColor? = nil, foreground: NSColor? = nil,
-    accent: Accent? = nil, tone: Tone = .auto
+    accent: Accent? = nil
   ) -> Skin {
     var dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     var selection = 0x086CEF
     var active = 0xFFFFFF
     var wash: CGFloat = 0
     let look = Look.current
-    let accent = look.custom.map { Accent.color(paint($0)) } ?? accent
+    // A mostly black icon settles on dark. Others go by the text of the host, then the system.
+    let tone = look.custom != nil ? look.tone : accent?.dark == true ? .dark : .auto
+    let accent = look.custom.map { Accent(color: paint($0)) } ?? accent
     appearance.performAsCurrentDrawingAppearance {
       if let bg = background?.usingColorSpace(.sRGB), bg.alphaComponent > 0.8 {
         dark = luminance(bg) < 0.28
@@ -141,15 +123,16 @@ enum HostTheme {
       }
       if tone != .auto { dark = tone == .dark }
       let color: NSColor
-      switch accent {
-      case .neutral:
-        selection = dark ? 0xE3E5EA : 0x3B3E46
-        active = dark ? 0x1D1F24 : 0xFFFFFF
-        return
-      case .color(let c):
+      if let accent {
+        guard let c = accent.color else {
+          selection = dark ? 0xE3E5EA : 0x3B3E46
+          active = dark ? 0x1D1F24 : 0xFFFFFF
+          return
+        }
         color = c
         wash = dark ? 0.10 : 0.06
-      case nil: color = .controlAccentColor
+      } else {
+        color = .controlAccentColor
       }
       guard var c = color.usingColorSpace(.sRGB) else { return }
       if look.saturation != 1 {
@@ -164,7 +147,7 @@ enum HostTheme {
       selection = (byte(c.redComponent) << 16) | (byte(c.greenComponent) << 8) | byte(c.blueComponent)
       if light > 0.4 { active = 0x112238 }
     }
-    let base = Skin.examples[dark ? 2 : 0]
+    let base = Skin.examples[dark ? 1 : 0]
     return Skin(
       name: "跟随应用", bg: mix(base.bg, selection, wash), border: mix(base.border, selection, wash * 2),
       text: base.text, muted: base.muted, selection: selection, active: active, canvas: base.canvas)

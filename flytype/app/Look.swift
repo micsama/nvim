@@ -4,6 +4,7 @@ import AppKit
 struct Look: Codable, Equatable {
   var material = Material.glass
   var custom: Int?  // nil follows the application icon.
+  var tone = Tone.auto  // Only used with a custom color.
   var saturation = 1.0
   var tint = 0.16
   var gradient = 0.5
@@ -72,6 +73,7 @@ extension Look {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     material = try c.decodeIfPresent(Material.self, forKey: .material) ?? material
     custom = try c.decodeIfPresent(Int.self, forKey: .custom)
+    tone = try c.decodeIfPresent(Tone.self, forKey: .tone) ?? tone
     func read(_ key: CodingKeys, _ path: WritableKeyPath<Look, Double>) throws {
       if let v = try c.decodeIfPresent(Double.self, forKey: key) { self[keyPath: path] = v }
     }

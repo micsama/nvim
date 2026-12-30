@@ -21,8 +21,6 @@ final class FlyInputController: IMKInputController {
   private var pane: CandidatePanel?
   private var host: String?
   private var accent: HostTheme.Accent?
-  private var tone = Tone.auto
-  private var currentStyle = HostTheme.style(for: nil)
   override func activateServer(_ sender: Any!) {
     super.activateServer(sender)
     let id = (sender as? IMKTextInput)?.bundleIdentifier() ?? client()?.bundleIdentifier()
@@ -31,8 +29,6 @@ final class FlyInputController: IMKInputController {
       host = id
       accent = HostTheme.accent(for: id)
     }
-    currentStyle = HostTheme.style(for: host)
-    tone = HostTheme.tone(for: host)
     Look.reload()
     NotificationCenter.default.removeObserver(self, name: Look.changed, object: nil)
     NotificationCenter.default.addObserver(
@@ -135,44 +131,40 @@ final class FlyInputController: IMKInputController {
       hideLists()
       return
     }
-    if currentStyle >= 0 || f.expanded {
-      let locating = KeyTiming.now()
-      let known = spot
-      var (anchor, attributes) = known ?? locate(client)
-      if known == nil, anchor.height > 0 { spot = (anchor, attributes) }
-      // Some hosts do not supply caret geometry. Use the native panel's location if available.
-      if f.expanded && anchor.height <= 0, let bounds = systemList?.candidateFrame(),
-        bounds.height > 0
-      {
-        anchor = NSRect(x: bounds.minX, y: bounds.maxY + 4, width: 1, height: 1)
-      }
-      KeyTiming.sample.anchor = KeyTiming.ms(locating)
-      if anchor.height > 0 {
-        Self.sharedList?.hide()
-        if pane == nil { pane = CandidatePanel() }
-        let theming = KeyTiming.now()
-        let skin =
-          currentStyle > 0
-          ? Skin.examples[currentStyle - 1]
-          : HostTheme.adaptive(
-            appearance: NSApp.effectiveAppearance,
-            background: attributes?[NSAttributedString.Key.backgroundColor.rawValue] as? NSColor,
-            foreground: attributes?[NSAttributedString.Key.foregroundColor.rawValue] as? NSColor,
-            accent: accent, tone: tone)
-        KeyTiming.sample.theme = KeyTiming.ms(theming)
-        pane?.show(
-          f, at: anchor, skin: skin,
-          turn: { [weak self] back in
-            guard let self, let engine = self.engine, let c = self.client() else { return }
-            self.apply(engine.handle(back ? "-" : "="), to: c)
-          }
-        ) { [weak self] position in
-          self?.choose(position, visible: true)
-        }
-        confirmSpot(client)
-        return
-      }
+    let locating = KeyTiming.now()
+    let known = spot
+    var (anchor, attributes) = known ?? locate(client)
+    if known == nil, anchor.height > 0 { spot = (anchor, attributes) }
+    // Some hosts do not supply caret geometry. Use the native panel's location if available.
+    if f.expanded && anchor.height <= 0, let bounds = systemList?.candidateFrame(),
+      bounds.height > 0
+    {
+      anchor = NSRect(x: bounds.minX, y: bounds.maxY + 4, width: 1, height: 1)
     }
+    KeyTiming.sample.anchor = KeyTiming.ms(locating)
+    if anchor.height > 0 {
+      Self.sharedList?.hide()
+      if pane == nil { pane = CandidatePanel() }
+      let theming = KeyTiming.now()
+      let skin = HostTheme.adaptive(
+        appearance: NSApp.effectiveAppearance,
+        background: attributes?[NSAttributedString.Key.backgroundColor.rawValue] as? NSColor,
+        foreground: attributes?[NSAttributedString.Key.foregroundColor.rawValue] as? NSColor,
+        accent: accent)
+      KeyTiming.sample.theme = KeyTiming.ms(theming)
+      pane?.show(
+        f, at: anchor, skin: skin,
+        turn: { [weak self] back in
+          guard let self, let engine = self.engine, let c = self.client() else { return }
+          self.apply(engine.handle(back ? "-" : "="), to: c)
+        }
+      ) { [weak self] position in
+        self?.choose(position, visible: true)
+      }
+      confirmSpot(client)
+      return
+    }
+    // Without a caret position only the system list knows where to appear.
     pane?.hide()
     systemList?.update()
     systemList?.show(kIMKLocateCandidatesBelowHint)
@@ -217,12 +209,10 @@ final class FlyInputController: IMKInputController {
     super.inputControllerWillClose()
   }
   private var scope: SettingsScope {
-    SettingsScope(host: host, accent: accent, about: about)
+    SettingsScope(accent: accent, about: about)
   }
   @objc func openSettings(_ sender: Any) { SettingsPanel.shared.open(scope) }
   @objc private func lookChanged() {
-    currentStyle = HostTheme.style(for: host)
-    tone = HostTheme.tone(for: host)
     guard let f = engine?.frame, f.composing, let c = client() else { return }
     display(f, c)
   }

@@ -41,7 +41,6 @@ struct Skin: Equatable {
     var shade: Int { isDark(active) ? mix(selection,0xFFFFFF,0.22) : mix(selection,0x000000,0.14) }
     static let examples = [
         Skin(name:"晴蓝",bg:0xFFFFFF,border:0xD6DCE6,text:0x1A202A,muted:0x727D8C,selection:0x086CEF,active:0xFFFFFF,canvas:0xEEF2F7),
-        Skin(name:"青瓷",bg:0xFAFCF8,border:0xCDDCD4,text:0x1A3730,muted:0x62786F,selection:0xCAEDDF,active:0x095445,canvas:0xE1EBE5),
         Skin(name:"夜墨",bg:0x24252C,border:0x40414C,text:0xF1F1F5,muted:0xAAAABA,selection:0xC0B5FA,active:0x231E43,canvas:0x16171D)
     ]
 }

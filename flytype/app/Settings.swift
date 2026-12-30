@@ -3,7 +3,6 @@ import Carbon
 
 /// What the page shows about the application being typed in. The trial has no host.
 struct SettingsScope {
-  var host: String?
   var accent: HostTheme.Accent?
   var about: String?
 }
@@ -191,12 +190,10 @@ final class SettingsPanel: NSObject {
     labels: ["外观", "词库与记录"], trackingMode: .selectOne, target: nil, action: nil)
   private let looks = NSStackView()
   private let general = NSStackView()
-  private let hostName = NSTextField(labelWithString: "")
-  private let style = NSPopUpButton()
-  private let tone = NSPopUpButton()
-  private let hostIcon = NSImageView()
-  private lazy var hostCard = Card(row(hostIcon, hostName, style, tone))
-  private let native = NSTextField(labelWithString: "由 macOS 绘制，下面的外观不生效")
+  // Only shown while the icon is not followed.
+  private var manual: NSStackView?
+  private let tone = NSSegmentedControl(
+    labels: ["自动", "浅色", "深色"], trackingMode: .selectOne, target: nil, action: nil)
   private var top: NSLayoutConstraint?
   private var tones: (near: NSColor, far: NSColor) = (.controlAccentColor, .controlAccentColor)
   private let learning = Toggle()
@@ -305,32 +302,15 @@ final class SettingsPanel: NSObject {
     back.layer?.masksToBounds = true
     back.layer?.borderWidth = 0.5
     back.layer?.borderColor = CGColor(gray: 0.5, alpha: 0.3)
-    native.font = .systemFont(ofSize: 13, weight: .medium)
-    for view in [sample, native] {
-      back.addSubview(view)
-      view.translatesAutoresizingMaskIntoConstraints = false
-      view.centerXAnchor.constraint(equalTo: back.centerXAnchor).isActive = true
-      view.centerYAnchor.constraint(equalTo: back.centerYAnchor).isActive = true
-    }
-
-    hostName.font = .systemFont(ofSize: 13, weight: .medium)
-    hostName.lineBreakMode = .byTruncatingTail
-    hostName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    hostIcon.widthAnchor.constraint(equalToConstant: 24).isActive = true
-    hostIcon.heightAnchor.constraint(equalToConstant: 24).isActive = true
-    style.addItems(withTitles: ["系统候选窗", "跟随应用"] + Skin.examples.map(\.name))
-    style.target = self
-    style.action = #selector(pickStyle(_:))
-    style.setAccessibilityLabel("当前应用的配色")
-    tone.addItems(withTitles: ["自动深浅", "浅色", "深色"])
-    tone.target = self
-    tone.action = #selector(pickTone(_:))
-    tone.setAccessibilityLabel("当前应用的深浅")
+    back.addSubview(sample)
+    sample.translatesAutoresizingMaskIntoConstraints = false
+    sample.centerXAnchor.constraint(equalTo: back.centerXAnchor).isActive = true
+    sample.centerYAnchor.constraint(equalTo: back.centerYAnchor).isActive = true
 
     wheel.pick = { Look.current.custom = $0 }
     follow.target = self
     follow.action = #selector(followIcon(_:))
-    follow.setAccessibilityLabel("颜色跟随应用图标")
+    follow.setAccessibilityLabel("颜色和深浅跟随应用图标")
     let dots = [0, 4].map { start in
       let line = NSStackView(
         views: Self.swatches[start..<(start + 4)].map { value in
@@ -350,17 +330,20 @@ final class SettingsPanel: NSObject {
       line.distribution = .equalSpacing
       return line
     }
-    let hint = NSTextField(wrappingLabelWithString: "颜色和饱和度只用于「跟随应用」配色。")
-    note(hint, width: 180)
-    let side = column(
-      [row(NSTextField(labelWithString: "跟随应用图标"), follow)] + dots + [hint], spacing: 12)
+    tone.target = self
+    tone.action = #selector(pickTone(_:))
+    tone.segmentDistribution = .fillEqually
+    tone.setAccessibilityLabel("深浅")
+    let side = column(dots + [NSStackView(views: [tone])], spacing: 14)
+    tone.widthAnchor.constraint(equalToConstant: 190).isActive = true
     side.widthAnchor.constraint(equalToConstant: 190).isActive = true
     let colors = NSStackView(views: [wheel, side])
     colors.spacing = 18
+    manual = colors
     let palette = Card(
       column(
         [
-          colors, rule(),
+          row(NSTextField(labelWithString: "颜色和深浅跟随应用图标"), follow), colors, rule(),
           slider("饱和度", \.saturation, Look.saturationRange, "%") { [unowned self] bar in
             let c = tones.near.usingColorSpace(.sRGB) ?? tones.near
             blend(
@@ -421,7 +404,7 @@ final class SettingsPanel: NSObject {
     sliders[4].slider.toolTip = "只用于液态玻璃，越低越能看清后面的内容"
 
     let reset = NSButton(title: "恢复默认", target: self, action: #selector(reset(_:)))
-    for view in [back, hostCard, palette, surface, reset] as [NSView] { looks.addArrangedSubview(view) }
+    for view in [back, surface, palette, reset] as [NSView] { looks.addArrangedSubview(view) }
     looks.orientation = .vertical
     looks.alignment = .centerX
     looks.spacing = 12
@@ -487,6 +470,10 @@ final class SettingsPanel: NSObject {
     looks.isHidden = tabs.selectedSegment != 0
     general.isHidden = !looks.isHidden
     syncGeneral()
+    fit()
+  }
+  /// Resizes to the content and keeps the top edge in place.
+  private func fit() {
     guard let content = panel.contentView else { return }
     content.layoutSubtreeIfNeeded()
     let top = panel.frame.maxY
@@ -512,6 +499,11 @@ final class SettingsPanel: NSObject {
     let look = Look.current
     wheel.color = look.custom
     follow.state = look.custom == nil ? .on : .off
+    tone.selectedSegment = look.tone.rawValue
+    if let manual, manual.isHidden != (look.custom == nil) {
+      manual.isHidden = look.custom == nil
+      fit()
+    }
     materials.selectedSegment = Material.choices.firstIndex(of: look.material) ?? 0
     for row in sliders {
       let v = look[keyPath: row.path]
@@ -524,38 +516,15 @@ final class SettingsPanel: NSObject {
     sliders[4].slider.isEnabled = look.material.effective == .glass
     sliders[7].slider.isEnabled = look.grain > 0
     sliders[5].slider.isEnabled = look.material.effective != .solid
-    let host = scope.host.flatMap { $0.isEmpty ? nil : $0 }
-    hostCard.isHidden = scope.about == nil
-    let app = host.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
-    hostName.stringValue = app?.localizedName ?? host ?? "默认"
-    hostIcon.image = app?.icon ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
-    hostName.toolTip = "右侧两项只用于这个应用"
-    let chosen = scope.about == nil ? 0 : HostTheme.style(for: host)
-    let shade = HostTheme.tone(for: host)
-    style.selectItem(at: chosen + 1)
-    tone.selectItem(at: shade.rawValue)
-    tone.isEnabled = chosen == 0 && host != nil
-    let skin =
-      chosen > 0
-      ? Skin.examples[chosen - 1]
-      : HostTheme.adaptive(appearance: panel.effectiveAppearance, accent: scope.accent, tone: shade)
-    sample.isHidden = chosen < 0
-    native.isHidden = chosen >= 0
+    let skin = HostTheme.adaptive(appearance: panel.effectiveAppearance, accent: scope.accent)
     back.dark = skin.dark
-    native.textColor = skin.dark ? .white : .black
     sample.show(skin)
     tones = (paint(skin.selection), paint(Wash.turn(skin.selection, by: 70)))
     for row in sliders { row.slider.needsDisplay = true }
     syncGeneral()
   }
-  private func hostChanged() { NotificationCenter.default.post(name: Look.changed, object: nil) }
-  @objc private func pickStyle(_ sender: NSPopUpButton) {
-    HostTheme.set(sender.indexOfSelectedItem - 1, for: scope.host)
-    hostChanged()
-  }
-  @objc private func pickTone(_ sender: NSPopUpButton) {
-    HostTheme.set(Tone(rawValue: sender.indexOfSelectedItem) ?? .auto, for: scope.host)
-    hostChanged()
+  @objc private func pickTone(_ sender: NSSegmentedControl) {
+    Look.current.tone = Tone(rawValue: sender.selectedSegment) ?? .auto
   }
   @objc private func toggleLearning(_ sender: Toggle) {
     PersonalLexicon.live.enabled = sender.state == .on

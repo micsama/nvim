@@ -9,7 +9,6 @@ final class TrialText: NSTextView {
   #endif
   let list = CandidatePanel()
   private let cursor = CursorContext()
-  var skin = 0
   var accent: HostTheme.Accent?
   private let replacement = NSRange(location: NSNotFound, length: 0)
   // The standalone trial has no IMK deactivation callback.
@@ -73,11 +72,8 @@ final class TrialText: NSTextView {
     let anchor = firstRect(forCharacterRange: markedRange(), actualRange: nil)
     KeyTiming.sample.anchor = KeyTiming.ms(locating)
     let theming = KeyTiming.now()
-    let theme =
-      skin == 0
-      ? HostTheme.adaptive(
-        appearance: effectiveAppearance,
-        background: backgroundColor, accent: accent) : Skin.examples[skin - 1]
+    let theme = HostTheme.adaptive(
+      appearance: effectiveAppearance, background: backgroundColor, accent: accent)
     KeyTiming.sample.theme = KeyTiming.ms(theming)
     list.show(
       f, at: anchor, skin: theme,
@@ -173,12 +169,6 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     caption("切到 ABC 输入，按空格前可点上方按钮切换模型，同一串按键无需重打。", y: 358, size: 13)
     #else
     caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 358, size: 13)
-    let menu = NSSegmentedControl(
-      labels: ["跟随应用"] + Skin.examples.map(\.name), trackingMode: .selectOne, target: self,
-      action: #selector(change(_:)))
-    menu.frame = NSRect(x: 385, y: 395, width: 296, height: 32)
-    menu.selectedSegment = 0
-    window.contentView?.addSubview(menu)
     #endif
     hosts.frame = NSRect(x: 28, y: 314, width: 260, height: 28)
     hosts.addItem(withTitle: "模拟应用")
@@ -295,11 +285,6 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(editor)
     NSApp.activate(ignoringOtherApps: true)
-  }
-  @objc func change(_ sender: NSSegmentedControl) {
-    editor.skin = sender.selectedSegment
-    window.makeFirstResponder(editor)
-    if editor.input?.frame.composing == true { editor.update(Effect()) }
   }
   private let hosts = NSPopUpButton()
   @objc func openSettings(_ sender: Any) {
