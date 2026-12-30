@@ -138,7 +138,8 @@ final class CursorModel {
   struct Prediction {
     var sentences: [Entry] = []
     var first: [Entry] = []
-    var prefix: Entry?
+    /// Sentences and prefixes shown before the single characters, longest first.
+    var leading: [Entry] = []
   }
 
   private struct Node {
@@ -147,46 +148,99 @@ final class CursorModel {
     let incoming: [Float]
   }
 
-  // Sum over all suffixes in the retained lattice, not just the displayed paths.
-  // Only the last (incomplete) syllable can have multiple readings of one Han.
-  private func reliablePrefix(_ best: Entry, lattice: [[Node]]) -> Entry? {
-    guard lattice.count >= 3, best.text.count == lattice.count, let score = best.score else { return nil }
+  /// Keep an item only if it is likely to be the longest useful choice in the
+  /// row. Sentences and prefixes compete by the same marginal probability.
+  private func leadingChoices(_ sentences: [Entry], lattice: [[Node]]) -> [Entry] {
+    guard lattice.count >= 2, let best = sentences.first, let score = best.score else { return [] }
+    let n = lattice.count
+    let temperature: Float = 1.5
+    let threshold = min(0.25, 0.02 * Float(n))
     func logSum(_ values: [Float]) -> Float {
       let peak = values.max()!
       return peak + logf(values.reduce(Float(0)) { $0 + expf($1 - peak) })
     }
-    var suffix = lattice.map { $0.map(\.unary) }
-    for i in (1..<lattice.count).reversed() {
+    var suffix = lattice.map { $0.map { $0.unary / temperature } }
+    for i in (1..<n).reversed() {
       for j in lattice[i-1].indices {
         suffix[i-1][j] += logSum(lattice[i].indices.map { k in
-          lattice[i][k].incoming[j] + suffix[i][k]
+          lattice[i][k].incoming[j] / temperature + suffix[i][k]
         })
       }
     }
     let partition = logSum(suffix[0])
-    var raw: Float = 0, logMass: Float = 0, weakest: Float = 1
+
+    struct Choice { let entry: Entry; let count: Int; let p: Float }
+    var choices: [Choice] = []
+    // mass[i] is the probability that the first i characters are all correct.
+    var mass: [Float] = [1]
+    var raw: Float = 0
     var previous = 0
+    var starts: [Float] = [0]
     for (i, ch) in best.text.enumerated() {
       let row = lattice[i]
       let matches = row.indices.filter { row[$0].char == ch }
-      guard let j = matches.first else { return nil }
-      let through = matches.map { k in suffix[i][k] + (i == 0 ? 0 : row[k].incoming[previous]) }
-      // Compare steps conditioned on the characters already fixed. A product of
-      // probabilities shrinks with length even if every step is equally clear.
-      let nextLogMass = min(logMass, raw + logSum(through) - partition)
-      let continuation = expf(nextLogMass - logMass)
-      if i >= 2 && weakest - continuation >= 0.20 {
-        let evidence = CandidateScore.Boundary(
-          mass: expf(logMass), next: expf(nextLogMass), weakest: weakest, continuation: continuation)
-        let partial = CandidateScore(raw: raw, base: score.final + logMass, boundary: evidence)
-        return Entry(text: String(best.text.prefix(i)), engineIndex: 2*i, score: partial)
+      guard let j = matches.first else { break }
+      let through = matches.map { k in
+        suffix[i][k] + (i == 0 ? 0 : row[k].incoming[previous] / temperature)
       }
-      weakest = min(weakest, continuation)
+      mass.append(min(mass[i], expf(raw / temperature + logSum(through) - partition)))
       raw += row[j].unary + (i == 0 ? 0 : row[j].incoming[previous])
+      starts.append(raw)
       previous = j
-      logMass = nextLogMass
     }
-    return nil
+    if mass.count > 3 {
+      for i in 2..<min(n, mass.count - 1) {
+        let evidence = CandidateScore.Boundary(
+          mass: mass[i], next: mass[i+1], weakest: nil, continuation: nil)
+        let partial = CandidateScore(
+          raw: starts[i], base: score.final + logf(mass[i]), boundary: evidence)
+        choices.append(Choice(
+          entry: Entry(text: String(best.text.prefix(i)), engineIndex: 2*i, score: partial),
+          count: i, p: mass[i]))
+      }
+    }
+    func probability(_ s: CandidateScore) -> Float {
+      guard let raw = s.raw else { return 0 }
+      return min(1, expf((raw + s.phrase + s.personal) / temperature - partition))
+    }
+    for entry in sentences.dropFirst().enumerated().filter({ $0.offset < 7 || $0.element.score!.personal > 0 }).map(\.element) {
+      choices.append(Choice(entry: entry, count: n, p: probability(entry.score!)))
+    }
+    var shown = [Choice(entry: best, count: n, p: probability(score))]
+    // At most three items before the single characters. Long sentences fill the
+    // row quickly, so leave one of those places to a prefix.
+    let limit = 3
+    let sentenceLimit = n < 5 ? limit : 2
+    // Terms the user picked before keep their place next to the first sentence.
+    while shown.count < sentenceLimit,
+          let i = choices.firstIndex(where: { $0.count == n && $0.entry.score!.personal > 0 }) {
+      shown.append(choices.remove(at: i))
+    }
+    // Probability not already covered by a longer choice in the row.
+    func gain(_ x: Choice) -> Float {
+      guard x.count < n else { return x.p }
+      let longer = shown.filter { $0.count > x.count && $0.entry.text.hasPrefix(x.entry.text) }
+      return x.p - max(longer.filter { $0.count < n }.map(\.p).max() ?? 0,
+                       longer.filter { $0.count == n }.reduce(0) { $0 + $1.p })
+    }
+    while shown.count < limit {
+      var pick: (value: Float, index: Int)?
+      for (i, x) in choices.enumerated() {
+        if x.count == n && shown.filter({ $0.count == n }).count >= sentenceLimit { continue }
+        let extra = gain(x)
+        let base = shown.filter { $0.count < x.count && x.entry.text.hasPrefix($0.entry.text) }
+          .map(\.count).max() ?? 1
+        let value = extra * Float(x.count - base)
+        if extra >= threshold && value > (pick?.value ?? 0) { pick = (value, i) }
+      }
+      guard let pick else { break }
+      shown.append(choices.remove(at: pick.index))
+      // A longer choice may leave an earlier, shorter prefix with little to add.
+      shown = shown.filter { $0.count == n || gain($0) >= threshold }
+    }
+    let sentencesShown = shown.dropFirst().filter { $0.count == n }
+    let prefixes = shown.filter { $0.count < n }.sorted { $0.count > $1.count }
+    return ([shown[0]] + sentencesShown + prefixes).map(\.entry)
   }
   func decode(_ keys: String, left: String, personal: [String: Float] = [:]) -> Prediction {
     var prediction = Prediction()
@@ -370,9 +424,7 @@ final class CursorModel {
       return Entry(text: word, engineIndex: bytes.count, score: score)
     }
     prediction.sentences.sort { $0.score!.precedes($1.score!) }
-    if let first = prediction.sentences.first {
-      prediction.prefix = reliablePrefix(first, lattice: lattice)
-    }
+    prediction.leading = leadingChoices(prediction.sentences, lattice: lattice)
     return prediction
   }
 }

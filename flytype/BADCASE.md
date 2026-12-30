@@ -33,7 +33,7 @@ python -m general.badcase wom --left 今天 --target 我妈
 | 整句有没有出来 | `whole` 是完整候选前三，`wholeRank` 是目标在全部 `count` 个完整候选中的位置。`null` 表示这次没找到 |
 | 有没有排到首行 | 比较 `firstRow` 和 `whole`，留意可单选的 `prefix` |
 | 哪个字拖了后腿 | `localModernRanks` 和 `localBalancedRanks` 分别使用本机现代中文和教材版权重，列出联合解码前的逐字排名。只输出本机存在的权重 |
-| 为什么出了前缀 | 0.2.12 的 `prefix.score.boundary` 里，`weakest` 是前面各字中最低的条件概率，`continuation` 是下一字的条件概率，两者至少相差 20 个百分点 |
+| 为什么出了前缀 | 看 `mass`，即温度 1.5 下这个前缀的累计把握，规则见[候选展示](PLAN.md#1-候选展示不臃肿) |
 
 ## 留给下次处理
 

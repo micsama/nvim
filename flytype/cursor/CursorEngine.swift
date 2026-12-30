@@ -108,23 +108,21 @@ final class CursorEngine: ConversionEngine {
     let keys = pending.lowercased()
     let prediction = model.decode(keys, left: left, personal: personal?.bonuses(keys) ?? [:])
     let complete = prediction.sentences
-    let leading = prediction.prefix == nil ? 5 : 3
-    var pool = Array(complete.prefix(leading))
-    if let prefix = prediction.prefix { pool.insert(prefix, at: 1) }
+    var pool = prediction.leading
+    // Models without a joint decoder have no path probabilities to compare.
+    if pool.isEmpty { pool = Array(complete.prefix(3)) }
     let code = String(keys.prefix(2))
     var seen = Set(prediction.first.map(\.text))
     pool.append(contentsOf: prediction.first)
-    // Keep the first four individual characters accessible even for ambiguous words.
-    pool.insert(contentsOf: complete.dropFirst(leading), at: min(9, pool.count))
     if let chars = model.readings[code] {
       for ch in chars where seen.insert(String(ch)).inserted {
         pool.append(Entry(text: String(ch), engineIndex: 2))
       }
     }
-    let raw = Entry(text: pending, engineIndex: pending.count)
-    pool.insert(
-      raw,
-      at: complete.isEmpty && pending.count > 2 ? 0 : min(complete.count > 3 ? 9 : 8, pool.count))
+    // Return and Caps Lock commit the letters. Offer them only when the keys do not parse.
+    if pool.isEmpty || (complete.isEmpty && pending.count > 2) {
+      pool.insert(Entry(text: pending, engineIndex: pending.count), at: 0)
+    }
     #if MIXED
     if let text = script?.candidate(pending, left: left, model: model) {
       let entry = Entry(text: text, engineIndex: pending.count)

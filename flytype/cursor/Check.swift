@@ -15,7 +15,8 @@ import Foundation
         let candidates = result.sentences.isEmpty ? result.first : result.sentences
         if scores {
           var scored = candidates
-          if let prefix = result.prefix { scored.insert(prefix, at: 1) }
+          let prefixes = result.leading.filter { $0.score?.boundary != nil }
+          scored.insert(contentsOf: prefixes, at: min(1, scored.count))
           let values = scored.compactMap { item in
             item.score.map { FeedbackLog.ScoredChoice(text: item.text, score: $0) }
           }
@@ -58,6 +59,7 @@ import Foundation
     print("PASS  codes", readings.count, "pairs", pairs)
     if !CommandLine.arguments.contains("--parity") {
       checkFixedContext(engine)
+      checkOrder(engine)
       checkRows(engine)
       try checkFeedback(root)
       try checkPersonal(root)
@@ -120,6 +122,28 @@ import Foundation
       "Engine only, continuous replay, keys", times.count, "p50 p95 p99 ms",
       [50, 95, 99].map { times[times.count * $0 / 100] })
     smokeCheck(parity == total, "first candidate differs from reference")
+  }
+
+  static func checkOrder(_ e: CursorEngine) {
+    // Longest first. Once single characters start, nothing longer may follow.
+    for (left, keys) in [("", "uixn"), ("", "nihcma"), ("今天", "wom"), ("这种东西", "djfjuejidcle")] {
+      e.clear()
+      e.setCaretPrefix(left)
+      for key in keys { _ = e.handle(String(key)) }
+      var row = e.frame.items
+      print("row", keys, row.map(\.text))
+      while e.frame.hasNext {
+        _ = e.handle("=")
+        row += e.frame.items
+      }
+      let sizes = row.map(\.text.count)
+      smokeCheck(sizes == sizes.sorted(by: >) && sizes.filter { $0 > 1 }.count <= 3)
+      smokeCheck(!row.contains { $0.text == keys }, "typed letters take a candidate slot")
+    }
+    e.clear()
+    for key in "uixn" { _ = e.handle(String(key)) }
+    smokeCheck(e.handle("return").text == "uixn")
+    print("PASS  longest first, no letters, Return commits the letters")
   }
 
   static func checkRows(_ e: CursorEngine) {
@@ -204,16 +228,14 @@ import Foundation
       for keys in ["dsxihcwuhjyi", "dsxihcwuhjy"] {
         type(keys, left: "这些")
         let row = e.frame.items
-        guard row.count > 1, let full = row[0].score, let part = row[1].score,
+        guard let at = row.firstIndex(where: { $0.text == "东西" }), at > 0,
+              let full = row[0].score, let part = row[at].score,
               let boundary = part.boundary else { smokeFailure("missing reliable prefix") }
-        smokeCheck(row[1].text == "东西" && row[1].engineIndex == 4)
-        guard let weakest = boundary.weakest, let continuation = boundary.continuation else {
-          smokeFailure("missing conditional confidence")
-        }
-        smokeCheck(weakest - continuation >= 0.20 && part.final <= full.final)
+        smokeCheck(row[at].engineIndex == 4)
+        smokeCheck(boundary.mass - boundary.next >= 0.10 && part.final <= full.final)
         smokeCheck(e.handle("space").text == row[0].text, "prefix took over Space")
         type(keys, left: "这些")
-        smokeCheck(e.handle("2").text.isEmpty)
+        smokeCheck(e.select(at).text.isEmpty)
         let tail = String(keys.dropFirst(4))
         smokeCheck(e.frame.raw == tail && e.frame.marked == "东西" + tail)
         let rest = e.frame.items
@@ -222,11 +244,19 @@ import Foundation
         type(tail, left: "这些东西")
         smokeCheck(e.frame.items == rest, "prefix and caret disagree")
         type(keys, left: "这些")
-        _ = e.selectVisible(1)
+        _ = e.selectVisible(at)
         smokeCheck(e.handle("space").text == "东西" + rest[0].text)
         smokeCheck(store.bonuses(keys).isEmpty, "learned unconfirmed suffix")
         _ = e.handle("backspace")
         smokeCheck(store.latest == nil)
+      }
+      for keys in ["djfjuejidcle", "djfjuejidcl"] {
+        type(keys, left: "这种东西")
+        let row = e.frame.items
+        let words = row.filter { $0.text.count > 1 && $0.text != keys }
+        smokeCheck(words.count <= 3 && words.filter { $0.engineIndex == keys.count }.count <= 2)
+        smokeCheck(row.contains { $0.text == "但" }, "first character needs expansion")
+        print("row", keys, row.map(\.text))
       }
       print("PASS  prefix mass, full and half suffix, Space, click, undo and fixed context")
     }
@@ -308,12 +338,13 @@ import Foundation
       }, "original and personalized results must both be recorded")
     }
     log.enabled = false
-    type("nihc")
+    type("uixn")
     _ = e.handle("right")
+    smokeCheck(e.frame.items[e.frame.active].text.count == 2, "needs a second whole word")
     _ = e.handle("space")
-    smokeCheck(!store.bonuses("nihc").isEmpty)
+    smokeCheck(!store.bonuses("uixn").isEmpty)
     _ = e.handle("backspace")
-    smokeCheck(store.bonuses("nihc").isEmpty)
+    smokeCheck(store.bonuses("uixn").isEmpty)
     store.forget("陈雨桐", keys: "ifyuts")
     smokeCheck(store.bonuses("ifyuts").isEmpty)
     print("PASS  personal learning, segmentation, scores, decay, undo, privacy and reload")

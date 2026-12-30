@@ -67,24 +67,28 @@ def check(resources):
             continue
         items = json.loads(next(replies))
         first = items[0]["text"]
-        p = list(masses(nodes, factors, h, first))
-        steps = [a / b for a, b in zip(p, [1.] + p)]
-        n = next((i for i in range(2, len(p)) if min(steps[:i]) - steps[i] >= .20), None)
         matches = [r for r in items if r["score"].get("boundary")]
-        assert len(matches) == int(n is not None), (keys, p)
-        if n is None:
-            continue
-        partial = matches[0]
-        assert items[1] == partial and partial["text"] == first[:n]
-        assert partial["score"]["final"] <= items[0]["score"]["final"]
-        boundary = partial["score"]["boundary"]
-        np.testing.assert_allclose([boundary["mass"], boundary["next"]], p[n-1:n+1], atol=5e-5)
-        np.testing.assert_allclose([boundary["weakest"], boundary["continuation"]],
-                                   [min(steps[:n]), steps[n]], atol=5e-5)
-        stats["below_previous_floor"] += int(p[n-1] < .95)
-        stats["shown"] += 1
-        stats["correct"] += target.startswith(first[:n])
-        stats["useful"] += first != target and target.startswith(first[:n])
+        assert items[1:1+len(matches)] == matches
+        # Up to two prefixes, at a softer temperature.
+        t = 1.5
+        soft = [(c, v / t, o) for c, v, o in nodes]
+        p = list(masses(soft, (factors[0] / t, *factors[1:]), h, first))
+        lengths = [len(r["text"]) for r in matches]
+        assert len(lengths) <= 2 and lengths == sorted(set(lengths), reverse=True)
+        longer = 0.
+        for r, n in zip(matches, lengths):
+            assert 2 <= n < len(first) and r["text"] == first[:n]
+            assert r["score"]["final"] <= items[0]["score"]["final"]
+            boundary = r["score"]["boundary"]
+            np.testing.assert_allclose([boundary["mass"], boundary["next"]], p[n-1:n+1], atol=5e-5)
+            # Each prefix must add enough beyond the next longer one shown.
+            assert p[n-1] - longer >= min(.25, .02 * len(first)) - 5e-5, (keys, lengths, p)
+            longer = p[n-1]
+        good = [target.startswith(r["text"]) for r in matches]
+        size = "long" if len(target) >= 5 else "short"
+        stats[size + "_shown"] += len(good)
+        stats[size + "_correct"] += sum(good)
+        stats[size + "_useful"] += first != target and any(good)
     assert next(replies, None) is None
     print("PASS", dict(stats))
 
