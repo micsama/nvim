@@ -3,11 +3,14 @@ import argparse
 import json
 import re
 import time
-from collections import Counter
+from collections import Counter, defaultdict
+from pathlib import Path
 import numpy as np
 from safetensors.numpy import load_file
 from general.eval import Predictor, direct, hidden, transformer, ROOT
-from general.script_model import OUT, DATA, typed
+from general.script_model import OUT
+from general.mixed_benchmark import records
+from general.scale_eval import decode
 
 
 class Mixed:
@@ -75,42 +78,62 @@ class Mixed:
         return out
 
 
-def evaluate(decoder,split):
-    counts=Counter()
-    elapsed=[]
-    with DATA.open() as f:
-        for line in f:
-            row=json.loads(line)
-            if row["split"]!=split:
-                continue
-            raw=typed(row)
-            start=time.perf_counter_ns()
-            mask=decoder.mask(raw)
-            elapsed.append((time.perf_counter_ns()-start)/1e6)
-            if "E" not in row["mask"]:
-                counts["pure"]+=1
-                counts["false_mixed"]+=int("E" in mask)
-                counts["false_partial"]+=int("E" in decoder.mask(raw[:-1]))
-                continue
-            kind="latin" if re.search("[a-zA-Z]",row["target"]) else "digit"
-            counts[kind]+=1
-            counts[kind+"_mask"]+=int(mask==row["mask"])
-            counts[kind+"_text"]+=int(decoder.render(raw,mask)==row["target"])
-            if kind=="latin":
-                counts["lower_mask"]+=int(decoder.mask(raw.lower())==row["mask"])
-    print(split,dict(counts))
-    print("boundary ms p50/p95",np.percentile(elapsed,[50,95]))
+def evaluate(decoder, split, resources=None):
+    # The model sees keys alone. Replay lowercase even for originally capitalized names.
+    rows = list(records(split))
+    masks = {}
+    elapsed = []
+    for row in rows:
+        for raw in (row["raw"], row["raw"].lower()):
+            if raw not in masks:
+                start = time.perf_counter_ns()
+                masks[raw] = decoder.mask(raw)
+                elapsed.append((time.perf_counter_ns()-start)/1e6)
+
+    if resources:
+        # Decode only *predicted* Han runs. An intervening literal ends the Han context.
+        spans = sorted({raw[m.start():m.end()] for raw, mask in masks.items()
+                        for m in re.finditer("Z+", mask)})
+        choices = decode(resources, (("", s) for s in spans))
+        first = {s: cs[0] if cs else "" for s, cs in zip(spans, choices, strict=True)}
+
+    counts = defaultdict(Counter)
+    for row in rows:
+        group, gold = row["group"], row["mask"]
+        mode = "half" if gold.count("Z") % 2 else "full"
+        for case in (("typed",) if group == "han" else ("typed", "lower")):
+            raw = row["raw"] if case == "typed" else row["raw"].lower()
+            pred = masks[raw]
+            stat = counts[f"{group}/{mode}/{case}"]
+            stat["n"] += 1
+            stat["mask"] += pred == gold
+            if group == "han":
+                stat["false_english"] += "E" in pred
+                if len(raw) in (3, 4):
+                    stat["two_han"] += 1
+                    stat["two_han_false"] += "E" in pred
+            if resources:
+                out = []
+                for run in re.finditer("Z+|E+", pred):
+                    part = raw[run.start():run.end()]
+                    out.append(first[part] if run[0][0] == "Z" else part)
+                text = "".join(out)
+                stat["exact"] += text in row["targets"]
+                stat["ignore_case"] += any(text.lower() == t.lower() for t in row["targets"])
+    print(json.dumps(dict(split=split, counts=counts,
+                          python_mask_ms_p95=np.percentile(elapsed, 95)), indent=2))
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--architecture",choices=["conv","attention","transformer","technical"],default="conv")
     parser.add_argument("--split",choices=["dev","test"])
+    parser.add_argument("--resources", type=Path, help="Use the native Han decoder for full text metrics")
     parser.add_argument("inputs",nargs="*")
     args=parser.parse_args()
-    decoder=Mixed(ROOT/"private/cursor-expanded",OUT if args.architecture=="conv" else OUT.with_name("script-"+args.architecture))
+    decoder=Mixed(ROOT/"private/cursor-modern",OUT if args.architecture=="conv" else OUT.with_name("script-"+args.architecture))
     if args.split:
-        evaluate(decoder,args.split)
+        evaluate(decoder, args.split, args.resources)
     for raw in args.inputs:
         mask=decoder.mask(raw)
         print(raw,mask,decoder.render(raw,mask))

@@ -21,11 +21,12 @@ def technical(rows):
     """Synthetic version and unit spans, optionally surrounded by real Han keys."""
     import random
     import re
+    from general.mixed_benchmark import reserved
     rng = random.Random(23)
     words = sorted({w.lower() for s,y in rows["train"]
                     for w in re.findall("[A-Za-z]{3,12}", "".join(c if t==3 else " " for c,t in zip(s,y)))})
     chinese = [s for s,y in rows["train"] if 3 not in y and len(s)<=24]
-    held = {s.lower() for s,_ in rows["dev"]+rows["test"]}
+    held = reserved() | {s.lower() for s,_ in rows["dev"]}
     def span():
         s = rng.choice(chinese)
         return s[:rng.randrange(1,len(s)//2+1)*2]
@@ -40,7 +41,7 @@ def technical(rows):
         unit = rng.choice("b kb mb gb tb ms ns hz khz mhz ghz px mm cm kg km fps k w h x g m s v t p".split())
         token = name+v+unit
         s = left+token+right
-        if len(s)<=64 and s not in held:
+        if len(s)<=64 and s not in held and (not right or s[:-1] not in held):
             yield s, [1,2]*(len(left)//2)+[3]*len(token)+[1,2]*(len(right)//2)
 
 
