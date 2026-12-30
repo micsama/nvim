@@ -51,7 +51,7 @@ def replay(resources, keys, left, target):
                               text=True, capture_output=True, check=True)
         return [json.loads(line) for line in proc.stdout.splitlines()]
 
-    result = {"model": "transduce-adapt", "cases": [],
+    result = {"model": cfg.get("model", "transduce-adapt"), "cases": [],
               "englishExact": keys in cfg["english"]}
     for ctx, first, scored in zip(contexts, run("--predict"), run("--scores"), strict=True):
         whole = [c for c in scored if not c["score"].get("boundary")]

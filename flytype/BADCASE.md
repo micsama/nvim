@@ -31,16 +31,16 @@ python -m general.badcase wom --left 今天 --target 我妈
 |---|---|
 | 猜的词是否符合按键 | `wrongKeys` 列出不符的位置。`outsideModel` 表示目标字不在模型对应的字表内。空数组表示全部匹配 |
 | 整句有没有出来 | `whole` 是完整候选前三，`wholeRank` 是目标在全部 `count` 个完整候选中的位置。`null` 表示这次没找到 |
-| 有没有排到首行 | 比较 `firstRow` 和 `whole`，留意可单选的 `prefix` |
-| 哪个字拖了后腿 | `localModernRanks` 和 `localBalancedRanks` 分别使用本机现代中文和教材版权重，列出联合解码前的逐字排名。只输出本机存在的权重 |
-| 为什么出了前缀 | 看 `mass`，即温度 1.5 下这个前缀的累计把握，规则见[候选展示](PLAN.md#1-候选展示不臃肿) |
+| 有没有排到首行 | `firstRow` 取逐键回放的前三个显示项，可能包含可单选的 `prefix` 和英文补位。日志只留最多 8 个末尾连续汉字，无法保证复原当时全部前文 |
+| 英文整串是否命中词表 | 看 `englishExact`。未命中时，仍可能命中子串或逐键复制 |
+| 为什么出了前缀 | `prefix.score.boundary.mass` 是最多四条完整路径中共享该前缀的概率之和，按束内总概率归一化。`next` 表示再延长一字后的占比 |
 
 ## 留给下次处理
 
 给任一复现命令加 `--note`，工具会连同按键、前文、推测和复现结果一起记下。没有目标或复现失败也能记录。
 
 ```sh
-python -m general.badcase yimagvyima --target 一码归一码 --note '逐字都在前八，整句没找到。待查路径排序。'
+python -m general.badcase yimagvyima --target 一码归一码 --note '比较完整候选和首行展示。'
 python -m general.badcase --notes 10
 ```
 

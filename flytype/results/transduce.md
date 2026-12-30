@@ -1,5 +1,7 @@
 # 乙 · 按键与文字历史联合生成
 
+[后续实验与原生计时](lccc-joint.md)涵盖两份 LCCC 扩展分片、局部交叉注意力、束宽和词表方案。
+
 0.3.0 系统输入法和前文试打均使用 `transduce-adapt`。Swift 负责搜索、词库和首行，C 与 Accelerate 负责按键编码、因果文字历史和联合打分。权重从 safetensors 导出到本地应用资源，不依赖 Python 服务。命令行对照用 `python -m general.check_transduce transduce-adapt --split trial`。
 
 ## 查重后的 v1 测试

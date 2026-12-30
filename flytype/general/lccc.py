@@ -2,7 +2,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from itertools import batched
+from functools import cache as memoize
 import json
 
 import numpy as np
@@ -19,9 +19,14 @@ SHARDS = (
     "67fe9ee3bd379842002c320154c9bb0db0e8413d95262553aa19f2c431d27620",
 )
 BASE = ROOT / "private/cursor-modern-mean-pairs"
-TABLE = json.loads((BASE / "config.json").read_text())["table"]
-LOOKUP = {(key, c): (i, j) for i, (key, chars) in enumerate(TABLE.items())
-          for j, c in enumerate(chars)}
+
+
+@memoize
+def reading_lookup():
+    # Only the historical alignment path needs a cursor checkpoint.
+    table = json.loads((BASE / "config.json").read_text())["table"]
+    return {(key, c): (i, j) for i, (key, chars) in enumerate(table.items())
+            for j, c in enumerate(chars)}
 
 
 def heldout():
@@ -38,13 +43,14 @@ def heldout():
 
 
 def align(texts):
+    lookup = reading_lookup()
     aligned = []
     for text in texts:
         try:
             keys = convert(text)["keys"]
         except ValueError:
             continue
-        if all((keys[2*i:2*i+2], c) in LOOKUP for i, c in enumerate(text)):
+        if all((keys[2*i:2*i+2], c) in lookup for i, c in enumerate(text)):
             aligned.append((keys, text))
     return aligned
 
@@ -63,6 +69,7 @@ def chunks(source, seen, stats):
 
 
 def prepare(i):
+    from itertools import batched
     source = pq.ParquetFile(DIR / f"train-{i}.parquet")
     blocked, seen = modern.reserved()
     seen.update(line.rstrip().split("\t")[2] for line in (benchmark.DATA / "modern.tsv").open())
@@ -92,15 +99,17 @@ def prepare(i):
 
 
 def encode(rows):
+    lookup = reading_lookup()
     data = np.zeros((len(rows), 2, 24), dtype=np.int16)
     data[:, 1] = -1
     for i, (keys, text) in enumerate(rows):
-        data[i, :, :len(text)] = np.asarray([LOOKUP[keys[2*j:2*j+2], c]
+        data[i, :, :len(text)] = np.asarray([lookup[keys[2*j:2*j+2], c]
                                             for j, c in enumerate(text)]).T
     return data
 
 
 def cache(i):
+    from itertools import batched
     src = DIR / f"extra-{i}.tsv"
     dest = src.with_suffix(".npy")
     with src.open() as f:
@@ -119,13 +128,16 @@ def cache(i):
     print(dest, n, flush=True)
 
 
-if __name__ == "__main__":
+def download(i):
     from general.corpus import fetch, LCCC
+    fetch(DIR / f"train-{i}.parquet", LCCC + f"train-{i:05d}-of-00002.parquet", SHARDS[i])
+
+
+if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("shard", type=int, choices=(0, 1))
     args = parser.parse_args()
-    fetch(DIR / f"train-{args.shard}.parquet",
-          LCCC + f"train-{args.shard:05d}-of-00002.parquet", SHARDS[args.shard])
+    download(args.shard)
     prepare(args.shard)
     cache(args.shard)

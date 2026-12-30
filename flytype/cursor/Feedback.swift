@@ -166,7 +166,8 @@ final class FeedbackSession {
       .init(
         left: recording ? context : "", keys: String(keys.prefix(entry.engineIndex)).lowercased(),
         query: keys.lowercased(), text: entry.text, rank: rank, top: top.map(\.text),
-        action: action, beforePersonal: baseline, scores: scored, selectedScore: entry.score))
+        action: action, beforePersonal: model.hasPrefix("transduce-phrases") ? nil : baseline,
+        scores: scored, selectedScore: entry.score))
   }
   /// Letters committed unchanged teach a Latin word. They never enter the log.
   func literal(_ text: String) {

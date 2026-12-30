@@ -1,6 +1,6 @@
 # 小鹤前文 · 乙方案联合模型的架构评估
 
-2026-12-31，评估对象为离线试打版 `transduce-adapt`，依据 [transduce.py](transduce.py)、[causal.py](causal.py)、[key_denoise.py](key_denoise.py)、[check_transduce.py](check_transduce.py) 的实际代码。实验数字见[联合生成报告](../results/transduce.md)。系统输入法仍为甲。
+2026-12-31，以下保留切换前的评估，依据 [transduce.py](transduce.py)、[causal.py](causal.py)、[key_denoise.py](key_denoise.py)、[check_transduce.py](check_transduce.py) 的实际代码。0.3.0 已切换至 `transduce-adapt`，见[联合生成报告](../results/transduce.md)。下文 39/55 属于旧版 rank，16.29 ms 属于 PyTorch 回放。当前版本的原生计时、束宽对照与后续实验见[主线进展](../results/lccc-joint.md)。
 
 [架构图（HTML）](architecture.html) · [端到端蓝图](END_TO_END.md) · [改进方案](../PLAN.md)
 

@@ -15,6 +15,7 @@ from general.key_actions import OUT, START
 from general.key_denoise import Denoiser
 from general.key_e2e import batches
 from general.key_matches import CACHE, LIMIT, samples
+from general.joint_lexicon import ROOT as LEX
 
 DIR = OUT / "transduce"
 
@@ -66,20 +67,84 @@ def segment_loss(scores, words, a, b, labels):
     return -nxt.sum() / (labels >= 0).sum()
 
 
-def english_batches():
+def english_batches(phrases=False):
     # The existing match cache is keyed by the seed-147 training sample order.
     groups = []
     for name, rows in samples():
         matches = np.load(CACHE / (name + ".npy"), mmap_mode="r")
         first = matches[:, :, 2*LIMIT].astype(np.int32)
-        batch = torch.from_numpy(np.concatenate((rows, first[:, None]), axis=1)).cuda()
+        fields = [rows, first[:, None]]
+        if phrases:
+            fields.append(np.load(LEX / (name + ".npy"), mmap_mode="r"))
+        batch = torch.from_numpy(np.concatenate(fields, axis=1)).cuda()
         groups.extend(batch.split(min(1024, 9600//batch.size(2))))
     np.random.default_rng(147).shuffle(groups)
     return groups
 
 
+class PhraseEvidence(nn.Module):
+    """A learned residual on legal character actions, before softmax and pruning."""
+    def __init__(self):
+        super().__init__()
+        self.query = nn.Linear(384+D, 8)
+        self.score = nn.Sequential(nn.Linear(18, 32), nn.SiLU(), nn.Linear(32, 1))
+        nn.init.zeros_(self.score[-1].weight)
+        nn.init.zeros_(self.score[-1].bias)
+        self.register_buffer("entries", None, persistent=False)
+
+    def forward(self, x, h, scores, items):
+        slots = items[...,0].long()
+        valid = slots.ne(0)
+        if self.training:
+            # Drop all hints for some windows so the unaided path remains useful.
+            valid = valid & (torch.rand((len(x),1,1),device=x.device) > .15)
+        logp = scores.log_softmax(-1)
+        p = logp.gather(-1, slots).clamp_min(-16)/4
+        copy = logp[...,0:1].clamp_min(-16).expand_as(p)/4
+        query = self.query(torch.cat((x,h), -1)).tanh()
+        q = query.unsqueeze(-2).expand(*slots.shape, 8)
+        features = torch.cat((items[...,1:], p[...,None], copy[...,None], q), -1)
+        value = self.score(features).squeeze(-1).float()
+        # Multiple overlapping phrases can support the same next character.
+        # Take the strongest evidence once. Padding writes zero to the copy slot.
+        value = (6*torch.tanh(value/6)).masked_fill(~valid, 0.)
+        delta = torch.zeros_like(scores).scatter_reduce(-1, slots, value, "amax", include_self=False)
+        return scores + delta
+
+
+class LocalAttention(nn.Module):
+    """Read nearby key states conditioned on each path's causal text prefix."""
+    def __init__(self):
+        super().__init__()
+        self.query = nn.Linear(D + 384, 128, bias=False)
+        self.kv = nn.Linear(384, 256, bias=False)
+        self.relative = nn.Parameter(torch.zeros(13, 4))
+        self.out = nn.Linear(128, 384, bias=False)
+        nn.init.zeros_(self.out.weight)
+        self.register_buffer("offset", torch.arange(-6, 7), persistent=False)
+
+    def prepare(self, enc, ids):
+        # Each frame shares projected keys and values across all hypotheses.
+        start = ids.eq(START).long().argmax(1)
+        return self.kv(enc).unflatten(-1, (2, 4, 32)), start, ids.ne(0)
+
+    def forward(self, memory, row, pos, x, h):
+        bank, start, valid = memory
+        index = pos[..., None] + self.offset
+        safe = index.clamp(0, bank.size(1)-1)
+        keep = (index > start[row][..., None]) & (index < bank.size(1)) & valid[row[..., None], safe]
+        # Padding steps use position 0 and do not contribute to the loss.
+        keep = keep | ((pos[..., None] == 0) & (self.offset == 0))
+        k, v = bank[row[..., None], safe].unbind(-3)
+        q = self.query(torch.cat((h, x), -1)).unflatten(-1, (4, 32))
+        scores = (k*q.unsqueeze(-3)).sum(-1).float() / math.sqrt(32) + self.relative
+        weights = scores.masked_fill(~keep[..., None], -torch.inf).softmax(-2)
+        read = (weights.to(v.dtype).unsqueeze(-1)*v).sum(-3).flatten(-2)
+        return x + self.out(read)
+
+
 class Transducer(nn.Module):
-    def __init__(self, lex=None, *, limited=False, english=False):
+    def __init__(self, lex=None, *, limited=False, english=False, focus=False, phrases=False):
         super().__init__()
         self.limited = limited
         self.abc = alphabet()
@@ -94,6 +159,8 @@ class Transducer(nn.Module):
             nn.init.zeros_(self.english.weight)
             self.register_buffer("entries", None, persistent=False)
         self.register_buffer("allowed", torch.from_numpy(self.abc.legal()), persistent=False)
+        self.focus = LocalAttention() if focus else None
+        self.phrases = PhraseEvidence() if phrases else None
 
     def encode(self, ids, matches=None):
         visible = torch.zeros_like(ids)
@@ -156,12 +223,20 @@ class Transducer(nn.Module):
         hist = F.pad(hist, (0,1)).scatter_(1, target, gold)[:,:ids.size(1)]
         return ids, pos, code, labels, hist, index
 
-    def forward(self, batch):
+    def forward(self, batch, *, logits=False):
         ids, pos, code, labels, hist, index = self.align(batch[:, :5])
         row = torch.arange(len(ids), device=ids.device)[:,None]
         enc = self.encode(ids, batch[:, 5] if self.english is not None else None)
         state, _ = self.history(hist)
-        scores = self.joint(enc[row,pos], state[row,index], code, ids[row,pos])
+        x, h = enc[row,pos], state[row,index]
+        if self.focus is not None:
+            x = self.focus(self.focus.prepare(enc, ids), row, pos, x, h)
+        scores = self.joint(x, h, code, ids[row,pos])
+        if self.phrases is not None:
+            items = self.phrases.entries[batch[:,6:].transpose(1,2).long()]
+            scores = self.phrases(x, h, scores, items)
+        if logits:
+            return scores
         if self.words is not None:
             _, all_codes = self.keys.layout(ids)
             following = F.pad(all_codes[:,2:], (0,2))[row,pos]
@@ -170,23 +245,31 @@ class Transducer(nn.Module):
         return F.cross_entropy(scores.flatten(0,1), labels.flatten(), ignore_index=-100)
 
 
-def train(words, extend, limited, english, adapt, lccc=False):
+def train(words, extend, limited, english, adapt, lccc=False, focus=False, phrases=False):
     from general.key_lexicon import Hints
     from general.key_model import data
-    suffix = next((s for active, s in ((extend, "-more"), (words, "-words"), (adapt, "-adapt"),
-                                      (limited, "-limited"), (english, "-english")) if active), "")
-    english = english or adapt
+    suffix = next((s for active, s in ((extend, "-more"), (words, "-words"), (adapt, "-adapt"), (focus, "-focus"),
+                                      (limited, "-limited"), (english, "-english"), (phrases, "-phrases")) if active), "")
+    adapt = adapt or focus
+    english = english or adapt or phrases
     run = "-lccc" if lccc else ""
     dest = OUT / ("transduce" + suffix + run)
     torch.manual_seed(206)
     torch.set_num_threads(1)
     dest.mkdir(exist_ok=True)
-    net = Transducer(Hints() if words else None, limited=limited, english=english)
+    net = Transducer(Hints() if words else None, limited=limited, english=english, focus=focus, phrases=phrases)
     if english:
         net.entries = torch.from_numpy(np.load(CACHE / "entries.npy"))
-    if adapt:
+    if phrases:
+        net.phrases.entries = torch.from_numpy(np.load(LEX / "entries.npy"))
+        state = load_file(OUT / ("transduce-adapt" + run) / "model.safetensors")
+        state.update({"phrases."+k: v for k, v in net.phrases.state_dict().items()})
+        net.load_state_dict(state)
+    elif adapt:
         state = load_file(OUT / ("transduce-more" + run) / "model.safetensors")
         state["english.weight"] = net.english.weight.detach()
+        if focus:
+            state.update({"focus."+k: v for k, v in net.focus.state_dict().items()})
         net.load_state_dict(state)
     elif extend:
         net.load_state_dict(load_file(OUT / (DIR.name + run) / "model.safetensors"))
@@ -194,7 +277,7 @@ def train(words, extend, limited, english, adapt, lccc=False):
         net.keys.load_state_dict(load_file(OUT / "switch-large/model.safetensors"))
         net.history.load_state_dict(load_file(OUT / (LM.name + run) / "model.safetensors"))
     net.cuda().train()
-    parts = english_batches() if english else batches()
+    parts = english_batches(phrases) if english else batches()
     counts = {"direct_switch": sum(map(len, parts))}
     if extend:
         rng = np.random.default_rng(206)
@@ -212,7 +295,11 @@ def train(words, extend, limited, english, adapt, lccc=False):
         opt.add_param_group({"params": net.words.parameters()})
     if english:
         opt.add_param_group({"params": net.english.parameters()})
-    meta = dict(words=words, limited=limited, english=english, adapt=adapt, history=LM.name + run,
+    if focus:
+        opt.add_param_group({"params": net.focus.parameters()})
+    if phrases:
+        opt.add_param_group({"params": net.phrases.parameters()})
+    meta = dict(words=words, limited=limited, english=english, adapt=adapt, focus=focus, phrases=phrases, history=LM.name + run,
                 sources=counts, windows=sum(map(len, groups)),
                 steps=len(groups), seed=206,
                 parameters=sum(p.numel() for p in net.parameters()))
@@ -220,7 +307,9 @@ def train(words, extend, limited, english, adapt, lccc=False):
     start = time.monotonic()
     for i, batch in enumerate(groups, 1):
         factor = min(i/60, 1.) * (.55+.45*math.cos(math.pi*i/len(groups)))
-        rates = (.000012, .00002, .0001, .003) if adapt else (.000055, .00012, .001, .002)
+        rates = (.000012, .00002, .0001, .003, .001) if adapt else (.000055, .00012, .001, .002)
+        if phrases:
+            rates = (.000003, .000005, .000025, .0001, .008)
         for g, lr in zip(opt.param_groups, rates):
             g["lr"] = lr * factor * (.6 if extend else 1.)
         opt.zero_grad(set_to_none=True)
@@ -245,5 +334,7 @@ if __name__ == "__main__":
     variant.add_argument("--limited", action="store_true")
     variant.add_argument("--english", action="store_true")
     variant.add_argument("--adapt", action="store_true")
+    variant.add_argument("--focus", action="store_true")
+    variant.add_argument("--phrases", action="store_true")
     parser.add_argument("--lccc", action="store_true")
     train(**vars(parser.parse_args()))

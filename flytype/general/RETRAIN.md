@@ -1,4 +1,42 @@
-# 在另一台机器重训 `transduce-adapt`
+# 跨机复训与 INT4 试打
+
+切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。下列命令从已有的 switch-large 按键主干重训，其他电脑还需基础训练输入。个人词表、反馈日志和本地错例不参与同步。
+
+## Linux 或 WSL 训练
+
+使用已有 CUDA PyTorch 环境。先按下文准备 [基础清单](../data/retrain.sha256) 所列文件。额外需要 `private/key-actions/causal-data/` 和 `private/key-actions/joint-lexicon/` 两个目录。已有缓存可直接复用。缺少时可在原预处理环境重新生成。
+
+```sh
+# 仅在重建缓存时运行，使用带 pypinyin、pyarrow、numpy 和 safetensors 的环境
+python -m general.corpus jieba
+python -m general.causal_data --fetch
+python -m general.joint_lexicon
+```
+
+`--fetch` 会下载两份固定版本的 LCCC-base 训练分片并校验。生成时还需已有的公开留出材料，即 `data/corpus/lccc/{dev,test}.tsv`、`data/corpus/tatoeba/aligned.tsv`、`data/corpus/tech/{dev,test}.jsonl`、`private/benchmark-v1/{dev,test}.jsonl`、`private/mixed-v1/test.jsonl` 和 `private/key-actions/lex-probe.jsonl`。从另一台机器迁移时可在下文的基础包之外直接复制两个缓存目录，跳过这一步。
+
+```sh
+bash general/retrain.sh --int4
+# 若已有 transduce-phrases-lccc 和对应的 matched-data、joint-lexicon，只重做量化感知训练
+python -m general.qat
+```
+
+第一条命令依次训练文字模型、LCCC 扩展、联合解码、英文提示、中文词表和量化感知版本，最后评估开发集。第二条命令是已有模型时的快捷入口。新权重保存在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`。量化发生在导出阶段，训练检查点仍保存浮点主权重。
+
+## macOS 使用
+
+按 [Mac 环境说明](../README.md#准备环境)准备 `.venv`。从训练机按相对路径复制 `private/key-actions/` 下的 `table.json`、`hints.json`、`joint-lexicon/public.tsv` 和上面的 QAT 权重。常规构建所需的词典许可证也应可用。
+
+```sh
+.venv/bin/python -m general.corpus jieba THUOCL
+bash build-cursor.sh --int4-trial
+open "build/小鹤 INT4 试打.app"
+```
+
+切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](../results/int4.md)。
+
+## 基础输入与原版复训
+
 
 从已训好的按键主干 `switch-large` 开始，依次训练文字因果模型、联合模型、扩大语料续训和英文提示。主干及更早的实验链不在这里重训。RTX 5070 12 GB 上四步训练合计约 7 分钟，另加评测时间。
 

@@ -4,6 +4,8 @@ import AppKit
 final class TrialText: NSTextView {
   #if MIXED
   let input = CursorEngine()
+  #elseif PHRASE_TRIAL
+  let input = CursorEngine(personal: PersonalLexicon(folder: nil))
   #else
   let input = CursorEngine(log: FeedbackLog.live)
   #endif
@@ -167,6 +169,10 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     selector.refusesFirstResponder = true
     window.contentView?.addSubview(selector)
     caption("切到 ABC 输入，按空格前可点上方按钮切换模型，同一串按键无需重打。", y: 358, size: 13)
+    #elseif PHRASE_TRIAL
+    window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "小鹤词表试打"
+    title.stringValue = window.title
+    caption("切到 ABC 输入，主动选一个词，再试试把它放进新句子。", y: 358, size: 13)
     #else
     caption("试打时切到 ABC。在「如」或「通」后输入 go，看看首选怎么变。", y: 358, size: 13)
     #endif
@@ -221,6 +227,9 @@ final class TrialWindow: NSObject, NSWindowDelegate {
       "空格  确认       1–9  选字       Tab  展开       ⇧Tab  上移       回车  原文       Esc  收起或取消", y: 53,
       size: 12.5)
     #endif
+    #if PHRASE_TRIAL
+    caption("个人词只在本次试打中生效，退出后清空。试打不记录输入日志。", y: 17, size: 12)
+    #else
     let state = NSTextField(labelWithString: "记录选词和前文")
     state.font = .systemFont(ofSize: 13, weight: .medium)
     state.frame = NSRect(x: 72, y: 18, width: 116, height: 21)
@@ -246,6 +255,7 @@ final class TrialWindow: NSObject, NSWindowDelegate {
     open.frame = NSRect(x: 573, y: 12, width: 110, height: 32)
     open.bezelStyle = .rounded
     window.contentView?.addSubview(open)
+    #endif
   }
   #if MIXED
   @objc func changeModel(_ sender: NSSegmentedControl) {

@@ -35,7 +35,9 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 
 ### 独立试打
 
-同一轮构建还生成 `build/小鹤前文试打.app`，使用相同的原生引擎和模型资源。使用 ABC 输入源时打开这个窗口即可试打。
+**INT4 实验版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](general/RETRAIN.md) · [量化实测](results/int4.md)
+
+常规构建还生成 `build/小鹤前文试打.app`，使用相同的原生引擎和模型资源。使用 ABC 输入源时打开这个窗口即可试打。
 
 ## 选词与按键
 

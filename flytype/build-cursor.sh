@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" ) ]]; then
-  echo "Usage: bash build-cursor.sh [--check]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" && "$1" != "--phrase-trial" && "$1" != "--int4-trial" ) ]]; then
+  echo "Usage: bash build-cursor.sh [--check | --phrase-trial | --int4-trial]" >&2
   exit 2
 fi
 cp cursor/assets/{readings.json,pypinyin-LICENSE} build/
@@ -12,7 +12,22 @@ cp app/安装小鹤.command build/
 stage=$(mktemp -d "$PWD/build/.cursor.XXXXXX")
 out="$stage/小鹤前文试打.app/Contents"
 mkdir -p "$out"/{MacOS,Resources/Licenses}
-.venv/bin/python -m general.export_transducer "$out/Resources"
+model=${FLYTYPE_MODEL:-transduce-adapt}
+bits=${FLYTYPE_BITS:-32}
+trial=""
+case "${1:-}" in
+  --phrase-trial)
+    trial="小鹤词表试打"
+    ident=PhraseTrial
+    model=transduce-phrases-lccc
+    bits=32 ;;
+  --int4-trial)
+    trial="小鹤 INT4 试打"
+    ident=Int4Trial
+    model=${FLYTYPE_MODEL:-transduce-phrases-lccc-qat}
+    bits=4 ;;
+esac
+.venv/bin/python -m general.export_transducer "$out/Resources" --model "$model" --bits "$bits"
 cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
 cp data/corpus/sources/{THUOCL/THUOCL-LICENSE,jieba/jieba-LICENSE} "$out/Resources/Licenses/"
 cp build/readings.json "$out/Resources/"
@@ -26,12 +41,27 @@ pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.Cur
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
+if [[ -n "$trial" ]]; then
+  flags+=(-D PHRASE_TRIAL)
+  plutil -replace CFBundleIdentifier -string "local.flypylab.$ident" "$out/Info.plist"
+  for field in CFBundleName CFBundleDisplayName; do
+    plutil -replace "$field" -string "$trial" "$out/Info.plist"
+  done
+fi
 xcrun clang -O3 -Wall -c cursor/Decode.c -o build/Cursor.o
 xcrun clang -O3 -Wall -c cursor/Transducer.c -o build/Joint.o
 common=(cursor/{Transducer,CursorEngine,Feedback,PersonalLexicon,Timing}.swift app/{Composition,Event,Symbols}.swift build/Cursor.o build/Joint.o)
 xcrun swiftc "${flags[@]}" "${common[@]}" app/{Theme,Look,Settings,Preview,Panel}.swift app/Drawing.swift app/Trial.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
+if [[ -n "$trial" ]]; then
+  dest="build/$trial.app"
+  if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous"; fi
+  mv "$stage/小鹤前文试打.app" "$dest"
+  rm -rf "$stage/previous"
+  rmdir "$stage"
+  exit 0
+fi
 server="$stage/FlyCursor.app/Contents"
 mkdir -p "$server/MacOS"
 cp -R "$out/Resources" "$server/"

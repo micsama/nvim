@@ -16,7 +16,7 @@ BATCH = 40
 
 
 def initialize():
-    global exclusions, terms, translate
+    global exclusions, terms, translate, blocked
     exclusions = defaultdict(set)
     held = lccc.heldout()
     for p in ("benchmark-v1/dialogue-dev", "mixed-v1/dev", "mixed-v1/test"):
@@ -31,7 +31,6 @@ def initialize():
     # Match v1's contiguous visible text rule, including longer source clauses.
     for key, sizes in list(exclusions.items()):
         exclusions[key] = tuple(sizes)
-    global blocked
     blocked = held
     terms = {r[4] for r in map(json.loads, (OUT/"lex-probe.jsonl").open()) if r[0] == "han"}
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
@@ -109,4 +108,10 @@ def prepare():
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fetch", action="store_true")
+    if parser.parse_args().fetch:
+        for i in range(len(lccc.SHARDS)):
+            lccc.download(i)
     prepare()

@@ -15,8 +15,9 @@ from safetensors.torch import load_file
 from general.transduce import Transducer, OUT, START
 from general.key_lexicon import Hints
 from general.key_matches import Matches, LIMIT
+from general.joint_lexicon import Lexicon, PUBLIC_LIMIT, WIDTH, select
 
-ENGLISH = ("transduce-english", "transduce-adapt")
+ENGLISH = ("transduce-english", "transduce-adapt", "transduce-focus", "transduce-phrases")
 
 
 def dev_cases():
@@ -36,7 +37,10 @@ def set_english(net, lex):
 
 def load(mode, lex=None, *, lccc=False):
     model = Transducer((lex or Hints()) if mode == "transduce-words" else None,
-                       limited=mode == "transduce-limited", english=mode in ENGLISH)
+                       limited=mode == "transduce-limited", english=mode in ENGLISH,
+                       focus=mode == "transduce-focus", phrases=mode == "transduce-phrases")
+    if model.phrases is not None:
+        model.lexicon = Lexicon(model.abc)
     if model.english is not None:
         set_english(model, lex or Hints())
     weights = load_file(OUT / (mode + ("-lccc" if lccc else "")) / "model.safetensors")
@@ -95,10 +99,13 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
             matches[i, starts[i]:len(tokens[i])] = net.matches.lookup(raw)[:, 2*LIMIT]
         matches = torch.from_numpy(matches).to(device)
     enc = None if lm_only else net.encode(ids, matches)
+    memory = net.focus.prepare(enc, ids) if net.focus is not None and not lm_only else None
     source = [[START]+s[:off-1] for s,off in zip(tokens, starts, strict=True)]
     beams = [[{"":0.}] + [{} for _ in raw] for _,raw in queries]
 
-    def score(positions, h):
+    hits = [net.lexicon.lookup(r) for _,r in queries] if net.phrases is not None and not lm_only else None
+
+    def score(positions, h, prefixes):
         row, at = torch.tensor(positions, device=device).unbind(1)
         pairs = [None] * len(positions)
         code, literal = codes[row,at], ids[row,at]
@@ -110,8 +117,17 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
             scores.masked_fill_(allowed < 0, -torch.inf)
         else:
             x = enc[row, at]
+            if memory is not None:
+                x = net.focus(memory, row, at, x, h)
             same_key = device.type == "cpu" and len(queries) == 1 and len(set(positions)) == 1
             scores = net.joint(x, h, code, literal, same_key=same_key)
+            if hits is not None:
+                items = np.zeros((len(positions), WIDTH, 9), np.float32)
+                for i, ((r, offset), prefix) in enumerate(zip(positions, prefixes, strict=True)):
+                    found = select(hits[r][offset-starts[r]], prefix)
+                    if found:
+                        items[i,:len(found)] = found
+                scores = net.phrases(x, h, scores, torch.from_numpy(items).to(device))
         singles = scores.size(1)
         if net.words is not None and not lm_only:
             following = padded[row,at+2]
@@ -135,7 +151,7 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
         reusable = [k for k in previous if k[0] < len(queries[0][1])]
         if reusable:
             old = torch.stack([previous[k] for k in reusable])
-            scored = score([(0, starts[0]+off) for off, _ in reusable], old)
+            scored = score([(0, starts[0]+off) for off, _ in reusable], old, [t for _,t in reusable])
             proposals = dict(zip(reusable, scored, strict=True))
 
     for off in range(max(len(b)-1 for b in beams)):
@@ -146,7 +162,7 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
         if cache is None:
             seqs = [source[r]+[abc.ids[c] for c in text] for r, text, _ in live]
             positions = [(r, starts[r]+off) for r, _, _ in live]
-            ranked = score(positions, histories(net, seqs))
+            ranked = score(positions, histories(net, seqs), [t for _,t,_ in live])
         else:
             keys = [(off, text) for _, text, _ in live]
             missing = [k for k in keys if k not in proposals]
@@ -154,7 +170,7 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
                 seqs = [source[0]+[abc.ids[c] for c in text] for _, text in missing]
                 h = histories(net, seqs)
                 current.update(zip(missing, h.unbind(), strict=True))
-                scored = score([(0, starts[0]+off)]*len(missing), h)
+                scored = score([(0, starts[0]+off)]*len(missing), h, [t for _,t in missing])
                 proposals.update(zip(missing, scored, strict=True))
             current.update((k, previous[k]) for k in keys if k in previous)
             ranked = [proposals[k] for k in keys]
@@ -173,9 +189,51 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
     return [nlargest(beam, b[-1], key=b[-1].get) for b in beams]
 
 
+def phrase_probe(net, beam):
+    from general.lex_metrics import PROBE, at_offset, measure
+    rows = [r for r in map(json.loads, PROBE.open()) if r[0] in ("han", "conflict")]
+    queries = [(r[1],r[2]) for r in rows]
+    def run():
+        return [v for i in range(0,len(rows),48) for v in search(net, queries[i:i+48], beam)]
+
+    reference = run()
+    def compare(label):
+        stats = defaultdict(Counter)
+        for row, a, b in zip(rows, reference, run(), strict=True):
+            group, _, _, gold, word, _, start = row
+            s = stats[group]
+            measure(s, a, b, {gold})
+            s["changed"] += int(a[0] != b[0])
+            if word:
+                s["term_before"] += int(at_offset(a[0], word, start))
+                s["term_after"] += int(at_offset(b[0], word, start))
+        for key, s in stats.items():
+            print(label, key, json.dumps(s), flush=True)
+
+    # Identical dictionary for all queries, including the homophone controls.
+    for strength in (.33, 1.):
+        for group, _, _, _, word, code, _ in rows:
+            if group == "han":
+                net.lexicon.remember(code, word, strength)
+        compare(f"personal-{strength}")
+    net.lexicon.personal.clear()
+    added = defaultdict(list)
+    for group, _, _, _, word, code, _ in rows:
+        if group == "han":
+            for key in (code, code[:-1]):
+                added[key].append((50,word))
+    for key, items in added.items():
+        for word, evidence in net.lexicon.groups.get(key, ()):
+            items.append((round(math.expm1(5*evidence[0][1])), word))
+        net.lexicon.add_group(key, sorted(items, reverse=True)[:PUBLIC_LIMIT])
+    compare("public-50")
+
+
 def new_words(net, beam):
+    if net.phrases is not None:
+        return phrase_probe(net, beam)
     from statistics import median
-    from general.check_memory import PROBE, at_offset, measure
+    from general.lex_metrics import PROBE, at_offset, measure
     from general.key_span import vocabulary
 
     rows = [json.loads(line) for line in PROBE.open()]
@@ -268,8 +326,10 @@ def benchmark(net, beam, lm_only):
           np.percentile(durations[10:], [50, 95], axis=0).round(2).tolist())
 
 
-def report(mode, device, beam, split, keys, left, lccc=False):
+def report(mode, device, beam, split, keys, left, lccc=False, no_phrases=False):
     net = load(mode, lccc=lccc).to(device)
+    if no_phrases:
+        net.lexicon.enabled = False
     if split == "trial":
         replay = Replay(net, beam, mode == "causal")
         print("小鹤 · 联合模型试打    输入双拼键，或 前文 | 双拼键。空行退出。")
@@ -330,11 +390,14 @@ if __name__ == "__main__":
     p.add_argument("--device", default="cpu")
     p.add_argument("--beam", type=int, default=4)
     p.add_argument("--lccc", action="store_true")
+    p.add_argument("--no-phrases", action="store_true")
     p.add_argument("--split", choices=("dev", "v1", "joint-test", "joint-dev", "collision", "new", "fresh", "bench", "local",
                                        "trial"), default="dev")
     p.add_argument("--keys", nargs="+")
     p.add_argument("--left", default="")
     args = p.parse_args()
+    if args.no_phrases and (args.mode != "transduce-phrases" or args.split == "new"):
+        p.error("--no-phrases requires transduce-phrases and a fixed split.")
     if args.keys and any(not re.fullmatch("[a-zA-Z0-9]{1,64}", raw) for raw in args.keys):
         p.error("Expected 1 to 64 letters or digits per input.")
     if args.split == "new" and args.mode not in ("transduce-words", *ENGLISH):

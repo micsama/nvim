@@ -13,8 +13,7 @@ from general.check_switch import copy_cases
 from general.key_actions import OUT
 from general.key_lexicon import Hints
 from general.key_memory import load
-
-PROBE = OUT / "lex-probe.jsonl"
+from general.lex_metrics import PROBE, at_offset, measure
 
 
 def other_training():
@@ -48,13 +47,6 @@ def run(net, queries, words=True):
             yield [t for _, t, *_ in ranked]
 
 
-def measure(counts, before, after, gold):
-    a, b = before[0] in gold, after[0] in gold
-    counts.update(n=1, before=int(a), after=int(b), gain=int(b and not a),
-                  lost=int(a and not b), before3=int(not gold.isdisjoint(before)),
-                  after3=int(not gold.isdisjoint(after)))
-
-
 def standard(net):
     from general.check_dialogue import DEV, read
     rows = list(cases(False)) + list(copy_cases(net.abc))
@@ -76,15 +68,6 @@ def standard(net):
             stats[group].update(latin_before=int(before[0]==raw), latin_after=int(after[0]==raw))
     for k, v in sorted(stats.items()):
         print(k, json.dumps(v), flush=True)
-
-
-def at_offset(text, word, start):
-    offset = 0
-    for i, c in enumerate(text):
-        if offset == start:
-            return text.startswith(word, i)
-        offset += 1 if c.isascii() else 2
-    return False
 
 
 def added(net):

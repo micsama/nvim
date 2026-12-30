@@ -21,10 +21,11 @@ final class PersonalLexicon {
     let old: [Term]?
     let serial: Int
   }
-  private let file: URL
+  private let file: URL?
   private let defaults: UserDefaults?
   private let writer = DispatchQueue(label: "local.flypy.personal", qos: .utility)
   private var terms: [String: [Term]] = [:]
+  var hasTerms: Bool { enabled && !failed && !terms.isEmpty }
   private var serial = 0
   private(set) var revision = 0
   private(set) var failed = false
@@ -35,11 +36,12 @@ final class PersonalLexicon {
     }
   }
 
-  init(folder: URL, defaults: UserDefaults? = nil) {
+  /// A nil folder gives the trial window a session-only store.
+  init(folder: URL?, defaults: UserDefaults? = nil) {
     self.defaults = defaults
     enabled = defaults?.object(forKey: "personalLexiconEnabled") as? Bool ?? true
-    file = folder.appendingPathComponent("terms.json")
-    if FileManager.default.fileExists(atPath: file.path) {
+    file = folder?.appendingPathComponent("terms.json")
+    if let file, FileManager.default.fileExists(atPath: file.path) {
       do {
         let data = try Data(contentsOf: file)
         terms = try JSONDecoder().decode([String: [Term]].self, from: data)
@@ -135,6 +137,7 @@ final class PersonalLexicon {
   }
 
   private func save() {
+    guard let file else { return }
     let snapshot = terms
     writer.async { [file] in
       let manager = FileManager.default

@@ -115,7 +115,12 @@ final class CursorEngine: ConversionEngine {
   }
   private func candidates(_ pending: String, left: String, model: CursorModel, whole: Bool) -> [Entry] {
     let keys = pending.lowercased()
+    #if MIXED
     let prediction = model.decode(pending, left: left, personal: personal?.bonuses(keys) ?? [:])
+    #else
+    let prediction = model.decode(pending, left: left, personal: personal?.bonuses(keys) ?? [:],
+                                  store: personal)
+    #endif
     let complete = prediction.sentences
     var pool = prediction.leading
     if pool.isEmpty { pool = Array(complete.prefix(3)) }
@@ -137,9 +142,6 @@ final class CursorEngine: ConversionEngine {
       pool.insert(entry, at: 0)
     }
     #endif
-    if whole, let icon = NerdSymbols.match(keys) {
-      pool.insert(icon, at: 1)
-    }
     // A known Latin spelling stays within reach when Chinese wins.
     // Keep the learned capitalization and avoid duplicates in either case.
     let learned = personal?.word(pending)
@@ -152,6 +154,11 @@ final class CursorEngine: ConversionEngine {
       pool.removeAll { $0.engineIndex == pending.count && $0.text.lowercased() == keys }
       pool.insert(Entry(text: word, engineIndex: pending.count, isWord: learned != nil),
                   at: first ? 0 : min(1, pool.count))
+    }
+    // Preserve the icon shortcut ahead of generic dictionary completions.
+    // A spelling explicitly learned with Return keeps its existing second slot.
+    if whole, let icon = NerdSymbols.match(keys) {
+      pool.insert(icon, at: pool.count > 1 && pool[1].isWord ? 2 : 1)
     }
     return pool
   }

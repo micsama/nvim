@@ -1,5 +1,7 @@
 # 小鹤前文 · 训练与评测
 
+[INT4 训练、跨机同步和 macOS 试打](RETRAIN.md) · [量化实测](../results/int4.md)
+
 [端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](../results/scale.md) · [4 位量化对照](../results/quantization.md)
 
 以下命令在 `flytype/` 目录运行。Linux 训练见 [PyTorch CUDA 续训](#linux-或-wsl-续训)。Mac 上先[准备环境](../README.md#准备环境)并激活 `.venv`。构建只生成应用，安装见[小鹤前文](../README.md#安装与更新)。

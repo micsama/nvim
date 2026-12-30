@@ -3,6 +3,35 @@ import Foundation
 @main struct CursorChecks {
   static func main() throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    if CommandLine.arguments.contains("--memory") {
+      // Isolated replay. The live lexicon and feedback log are never opened.
+      let model = try CursorModel(at: root)
+      guard model.checkpoint.hasPrefix("transduce-phrases") else { smokeFailure("need phrase weights") }
+      let store = PersonalLexicon(folder: nil)
+      while let line = readLine() {
+        let fields = line.components(separatedBy: "\t")
+        guard fields.count == 4 else { smokeFailure("expected term keys, term, context, input") }
+        let (code, word, left, raw) = (fields[0],fields[1],fields[2],fields[3])
+        func replay() -> [String] {
+          model.decode(raw, left: left, personal: store.bonuses(raw), store: store).sentences.map(\.text)
+        }
+        let base = replay()
+        guard let change = store.learn(word, keys: code) else { smokeFailure("illegal term") }
+        let once = replay()
+        store.undo(change)
+        smokeCheck(replay() == base, "undo retained personal evidence")
+        for _ in 0..<8 { store.learn(word, keys: code) }
+        let repeated = replay()
+        store.enabled = false
+        smokeCheck(replay() == base, "disabled store changed candidates")
+        store.enabled = true
+        store.forget(word, keys: code)
+        smokeCheck(replay() == base, "forgotten word changed candidates")
+        let rows = ["base": base, "once": once, "repeated": repeated]
+        print(String(decoding: try JSONEncoder().encode(rows), as: UTF8.self))
+      }
+      return
+    }
     let scores = CommandLine.arguments.contains("--scores")
     if scores || CommandLine.arguments.contains("--decode") {
       // Batch evaluation of complete key strings, skipping per-keystroke UI work.
@@ -289,7 +318,21 @@ import Foundation
     smokeCheck(e.select(prefix).text.isEmpty && e.frame.raw == "uijp")
     let rest = e.frame.items
     _ = e.handle("backspace")
-    smokeCheck(e.frame.raw == "nihcuijp" && e.frame.items == original)
+    smokeCheck(e.frame.raw == "nihcuijp" && e.frame.items.count == original.count)
+    // Cached and freshly batched Accelerate projections can differ by a few ULPs.
+    for (a, b) in zip(e.frame.items, original) {
+      smokeCheck(a.text == b.text && a.engineIndex == b.engineIndex &&
+                 a.isSymbol == b.isSymbol && a.isWord == b.isWord)
+      smokeCheck((a.score == nil) == (b.score == nil))
+      if let x = a.score, let y = b.score {
+        smokeCheck(abs(x.final-y.final) < 0.0001 && abs(x.base-y.base) < 0.0001)
+        smokeCheck(x.personal == y.personal && x.personalOnly == y.personalOnly)
+        smokeCheck((x.boundary == nil) == (y.boundary == nil))
+        if let s = x.boundary, let t = y.boundary {
+          smokeCheck(abs(s.mass-t.mass) < 0.0001 && abs(s.next-t.next) < 0.0001)
+        }
+      }
+    }
     type("uijp", left: "你好")
     smokeCheck(e.frame.items.map(\.text) == rest.map(\.text), "context changes suffix text")
     smokeCheck(e.frame.items.map(\.engineIndex) == rest.map(\.engineIndex), "context changes key span")
