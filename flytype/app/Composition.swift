@@ -5,6 +5,8 @@ struct CandidateScore: Codable, Equatable {
   struct Boundary: Codable, Equatable {
     let mass: Float
     let next: Float
+    let weakest: Float?
+    let continuation: Float?
   }
   let raw: Float?
   let base: Float

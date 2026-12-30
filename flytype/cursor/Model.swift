@@ -84,7 +84,7 @@ final class CursorModel {
     let cfg = try decoder.decode(
       Config.self, from: Data(contentsOf: root.appendingPathComponent("syllables.json")))
     config = cfg
-    prior = cfg.checkpoint == "lattice-phrases"
+    prior = cfg.checkpoint.hasSuffix("-phrases")
       ? try PhrasePrior(root.appendingPathComponent("phrase-prior.tsv")) : nil
     let rows = cfg.table
     let w = Int(cfg.width)
@@ -164,24 +164,27 @@ final class CursorModel {
       }
     }
     let partition = logSum(suffix[0])
-    var raw: Float = 0, mass: Float = 1
+    var raw: Float = 0, logMass: Float = 0, weakest: Float = 1
     var previous = 0
     for (i, ch) in best.text.enumerated() {
       let row = lattice[i]
       let matches = row.indices.filter { row[$0].char == ch }
       guard let j = matches.first else { return nil }
       let through = matches.map { k in suffix[i][k] + (i == 0 ? 0 : row[k].incoming[previous]) }
-      let next = min(mass, expf(raw + logSum(through) - partition))
-      if i >= 2 && mass >= 0.95 && mass - next >= 0.20 {
-        // Log probability is nonpositive. A partial choice can never win Space.
-        let partial = CandidateScore(raw: raw, base: score.final + logf(mass),
-                                     boundary: .init(mass: mass, next: next))
+      // Compare steps conditioned on the characters already fixed. A product of
+      // probabilities shrinks with length even if every step is equally clear.
+      let nextLogMass = min(logMass, raw + logSum(through) - partition)
+      let continuation = expf(nextLogMass - logMass)
+      if i >= 2 && weakest - continuation >= 0.20 {
+        let evidence = CandidateScore.Boundary(
+          mass: expf(logMass), next: expf(nextLogMass), weakest: weakest, continuation: continuation)
+        let partial = CandidateScore(raw: raw, base: score.final + logMass, boundary: evidence)
         return Entry(text: String(best.text.prefix(i)), engineIndex: 2*i, score: partial)
       }
-      if next < 0.95 { return nil }
+      weakest = min(weakest, continuation)
       raw += row[j].unary + (i == 0 ? 0 : row[j].incoming[previous])
       previous = j
-      mass = next
+      logMass = nextLogMass
     }
     return nil
   }

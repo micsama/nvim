@@ -102,7 +102,7 @@ if args.lattice:
     if args.phrases:
         import shutil
         shutil.copyfile(ROOT/"private/scale-data/phrase-prior.tsv", out/"phrase-prior.tsv")
-        name = "lattice-phrases"
+        name = "lattice-modern-phrases" if folder.name == "cursor-modern" else "lattice-phrases"
     rows.update(checkpoint=name, rank=meta["rank"], topK=meta["k"])
     if "contextWeight" in meta:
         rows["contextWeight"] = meta["contextWeight"]

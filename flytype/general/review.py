@@ -44,7 +44,9 @@ def collect(events):
             continue
         pool = [s for s in picks[0]["top"] if len(s) == len(text)]
         name = e["model"]
-        if name in ("lattice-scale", "lattice-library"):
+        if name in ("lattice-modern", "lattice-modern-phrases"):
+            base = "cursor-modern"
+        elif name in ("lattice-scale", "lattice-library"):
             base = name.replace("lattice-", "cursor-")
         elif name in ("lattice-gated", "lattice-half", "lattice-prefix", "lattice-phrases"):
             base = "cursor-balanced"
@@ -54,7 +56,7 @@ def collect(events):
             models[base] = Predictor(base if base == "cursor-v2" else ROOT/"private"/base)
         model = models[base]
         scores, states = model.features(keys, left)
-        if name in ("lattice-half", "lattice-prefix", "lattice-scale", "lattice-library", "lattice-phrases"):
+        if base == "cursor-modern" or name in ("lattice-half", "lattice-prefix", "lattice-scale", "lattice-library", "lattice-phrases"):
             from general.lattice import blend_context
             scores, states = blend_context(model, keys, left, scores, states)
         raw = direct(scores, 9)
@@ -62,12 +64,15 @@ def collect(events):
             from general.joint_eval import load_decoder
             from general.lattice import ranked
             if name not in decoders:
-                decoder = "prefix" if name in ("lattice-scale", "lattice-library") else name.removeprefix("lattice-")
+                if base == "cursor-modern":
+                    decoder = "half"
+                else:
+                    decoder = "prefix" if name in ("lattice-scale", "lattice-library") else name.removeprefix("lattice-")
                 _, decoders[name] = load_decoder(decoder, ROOT/"private/cursor-balanced")
             nodes = [(c, v, model.code[keys[2*i:2*i+2]][2].start)
                      for i, (c, v) in enumerate(scores)]
             terms = ()
-            if name == "lattice-phrases":
+            if name.endswith("-phrases"):
                 from general.phrase_counts import bonuses, load
                 if prior is None:
                     prior = load()

@@ -62,12 +62,12 @@ def replay(resources, keys, left, target):
     return result
 
 
-def balanced_ranks(keys, left, word):
-    """Independent per-reading ranks before the CRF, using local balanced weights."""
-    from general.eval import Predictor, ROOT
+def encoder_ranks(keys, left, word, folder):
+    """Independent per-reading ranks before the CRF, using a local encoder."""
+    from general.eval import Predictor
     from general.lattice import blend_context
 
-    net = Predictor(ROOT / "private/cursor-balanced")
+    net = Predictor(folder)
     scores, states = net.features(keys, left)
     if len(scores) != len(word):
         return None
@@ -128,11 +128,15 @@ def main():
         result["replay"] = replay(resources, keys, result["left"], args.target)
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
         result["unavailable"] = str(exc)
-    if args.target and not result["wrongKeys"] and (OUT.parent / "cursor-balanced/encoder.safetensors").exists():
-        try:
-            result["localBalancedRanks"] = balanced_ranks(keys, result["left"], args.target)
-        except (OSError, ValueError, ImportError) as exc:
-            result["ranksUnavailable"] = str(exc)
+    if args.target and not result["wrongKeys"]:
+        for name in ("balanced", "modern"):
+            folder = OUT.parent / ("cursor-" + name)
+            if not (folder / "encoder.safetensors").is_file():
+                continue
+            try:
+                result[f"local{name.title()}Ranks"] = encoder_ranks(keys, result["left"], args.target, folder)
+            except (OSError, ValueError, ImportError) as exc:
+                result.setdefault("ranksUnavailable", {})[name] = str(exc)
     if args.note:
         os.umask(0o077)
         OUT.mkdir(parents=True, exist_ok=True)

@@ -28,7 +28,8 @@ def check(base, augmented):
     queries = [(left, k) for k in examples for left in ("", "今天")]
     expected = decode(base, queries)
     actual = decode(augmented, queries)
-    model = Predictor(ROOT / "private/cursor-balanced")
+    config = json.loads((augmented / "syllables.json").read_text())
+    model = Predictor(ROOT / "private" / config.get("encoder", "cursor-balanced"))
     _, factors = load_decoder("half", ROOT / "private/cursor-balanced")
     for (left, k), before, after in zip(queries, expected, actual, strict=True):
         reference = before

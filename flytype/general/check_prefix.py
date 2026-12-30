@@ -17,12 +17,13 @@ def masses(nodes, factors, states, text):
     left, right, a, b = factors
     gate = 1 + np.tanh(states[:-1] @ a + states[1:] @ b)
     chars, unary, edges = [], [], []
+    prev = None
     for i, (symbols, v, offset) in enumerate(nodes):
         order = np.argsort(-v, kind="stable")[:K]
         ids = offset + order
         chars.append([symbols[j] for j in order])
         unary.append(v[order].astype(float))
-        if i:
+        if prev is not None:
             edges.append((left[prev] * gate[i-1]) @ right[ids].T)
         prev = ids
     # Compute conditional probabilities one character at a time. The final
@@ -30,10 +31,11 @@ def masses(nodes, factors, states, text):
     for i in reversed(range(len(edges))):
         unary[i] += np.logaddexp.reduce(edges[i] + unary[i+1], axis=1)
     prob = 1.
+    j = None
     for i, ch in enumerate(text):
         if ch not in chars[i]:
             break
-        logits = unary[i] + (edges[i-1][j] if i else 0.)
+        logits = unary[i] + (edges[i-1][j] if j is not None else 0.)
         probs = np.exp(logits - np.logaddexp.reduce(logits))
         prob *= sum(p for c, p in zip(chars[i], probs) if c == ch)
         yield prob
@@ -41,7 +43,8 @@ def masses(nodes, factors, states, text):
 
 
 def check(resources):
-    model = Predictor(ROOT / "private/cursor-balanced")
+    config = json.loads((resources / "syllables.json").read_text())
+    model = Predictor(ROOT / "private" / config.get("encoder", "cursor-balanced"))
     _, factors = load_decoder("half", ROOT / "private/cursor-balanced")
     rows = list(heldout())
     queries = "".join(f"{left}\t{k}\n" for _, left, k, t in rows if len(t) >= 3)
@@ -65,7 +68,8 @@ def check(resources):
         items = json.loads(next(replies))
         first = items[0]["text"]
         p = list(masses(nodes, factors, h, first))
-        n = next((i for i in range(2, len(p)) if p[i-1] >= .95 and p[i-1]-p[i] >= .20), None)
+        steps = [a / b for a, b in zip(p, [1.] + p)]
+        n = next((i for i in range(2, len(p)) if min(steps[:i]) - steps[i] >= .20), None)
         matches = [r for r in items if r["score"].get("boundary")]
         assert len(matches) == int(n is not None), (keys, p)
         if n is None:
@@ -75,6 +79,9 @@ def check(resources):
         assert partial["score"]["final"] <= items[0]["score"]["final"]
         boundary = partial["score"]["boundary"]
         np.testing.assert_allclose([boundary["mass"], boundary["next"]], p[n-1:n+1], atol=5e-5)
+        np.testing.assert_allclose([boundary["weakest"], boundary["continuation"]],
+                                   [min(steps[:n]), steps[n]], atol=5e-5)
+        stats["below_previous_floor"] += int(p[n-1] < .95)
         stats["shown"] += 1
         stats["correct"] += target.startswith(first[:n])
         stats["useful"] += first != target and target.startswith(first[:n])

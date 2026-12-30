@@ -9,12 +9,13 @@ case "${1:-}" in
   --gated) decoder=gated; shift ;;
   --gated-half) decoder=half; shift ;;
   --phrases) decoder=phrases; shift ;;
+  --modern) decoder=phrases; checkpoint=private/cursor-modern; eval_args+=(--encoder modern); shift ;;
   --gated-prefix) decoder=prefix; shift ;;
   --scale) decoder=prefix; checkpoint=private/cursor-scale; eval_args+=(--encoder scale); shift ;;
   --library) decoder=prefix; checkpoint=private/cursor-library; eval_args+=(--encoder library); shift ;;
 esac
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" ) ]]; then
-  echo "Usage: bash build-cursor.sh [--gated|--gated-half|--gated-prefix|--phrases|--scale|--library] [--check]" >&2
+  echo "Usage: bash build-cursor.sh [--gated|--gated-half|--gated-prefix|--phrases|--modern|--scale|--library] [--check]" >&2
   exit 2
 fi
 cp cursor/assets/{readings.json,pypinyin-LICENSE} build/
@@ -44,8 +45,8 @@ python3 - "$out" <<'PY'
 import plistlib,sys
 from pathlib import Path
 pl = dict(CFBundleExecutable='FlyCursor', CFBundleIdentifier='local.flypylab.CursorTrial',
-    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='11',
-    CFBundleShortVersionString='0.2.11',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
+    CFBundleName='小鹤前文试打',CFBundleDisplayName='小鹤前文试打',CFBundleVersion='12',
+    CFBundleShortVersionString='0.2.12',CFBundlePackageType='APPL',NSHighResolutionCapable=True)
 (Path(sys.argv[1])/'Info.plist').write_bytes(plistlib.dumps(pl))
 PY
 flags=(-O -module-cache-path "${TMPDIR:-/tmp}/flytype-swift-cache" -import-objc-header cursor/Decode.h -framework Accelerate)
@@ -64,7 +65,7 @@ pl = plistlib.loads(Path('app/Info.plist').read_bytes())
 identifier = "local.inputmethod.Xiaohe"
 pl.update(CFBundleExecutable="FlyCursor", CFBundleIdentifier=identifier, TISInputSourceID=identifier,
           TICapsLockLanguageSwitchCapable=True,
-          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="11",CFBundleShortVersionString="0.2.11",
+          InputMethodConnectionName=identifier+"_Connection",CFBundleVersion="12",CFBundleShortVersionString="0.2.12",
           CFBundleName="小鹤",CFBundleDisplayName="小鹤")
 # Register one selectable Chinese mode. macOS owns the Latin input source.
 mode = identifier + ".Shuangpin"

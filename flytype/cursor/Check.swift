@@ -200,14 +200,17 @@ import Foundation
     _ = e.handle("escape")
     smokeCheck(store.latest == nil, "learned from default, literal or cancelled input")
 
-    if e.currentModel == "lattice-phrases" {
+    if e.currentModel.hasSuffix("-phrases") {
       for keys in ["dsxihcwuhjyi", "dsxihcwuhjy"] {
         type(keys, left: "这些")
         let row = e.frame.items
         guard row.count > 1, let full = row[0].score, let part = row[1].score,
               let boundary = part.boundary else { smokeFailure("missing reliable prefix") }
         smokeCheck(row[1].text == "东西" && row[1].engineIndex == 4)
-        smokeCheck(boundary.mass > 0.99 && boundary.next < 0.65 && part.final <= full.final)
+        guard let weakest = boundary.weakest, let continuation = boundary.continuation else {
+          smokeFailure("missing conditional confidence")
+        }
+        smokeCheck(weakest - continuation >= 0.20 && part.final <= full.final)
         smokeCheck(e.handle("space").text == row[0].text, "prefix took over Space")
         type(keys, left: "这些")
         smokeCheck(e.handle("2").text.isEmpty)
@@ -239,7 +242,7 @@ import Foundation
       print("personal", keys, row.prefix(5))
       smokeCheck(row.filter { $0 == word }.count == 1, "learned word missing or duplicated")
     }
-    if e.currentModel == "lattice-phrases" {
+    if e.currentModel.hasSuffix("-phrases") {
       type("yiuiernn")
       guard let phrase = e.frame.items.first, let score = phrase.score else {
         smokeFailure("missing phrase score")
@@ -296,7 +299,7 @@ import Foundation
     }
     smokeCheck(events.contains { $0.signal == "segmented" && $0.picks?.count == 4 })
     smokeCheck(events.first?.signal == "default" && events.first?.picks?.first?.scores?.first?.score.raw != nil)
-    if e.currentModel == "lattice-phrases" {
+    if e.currentModel.hasSuffix("-phrases") {
       smokeCheck(events.contains { $0.signal == "prefix" && $0.picks?.first?.selectedScore?.boundary != nil })
       smokeCheck(events.contains { event in
         guard let p = event.picks?.first, p.text == "李白" else { return false }

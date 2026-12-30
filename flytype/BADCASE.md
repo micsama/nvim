@@ -4,6 +4,8 @@
 
 在 `flytype/` 下运行 `source .venv/bin/activate`。以下工具可以单独用。日志里的文字只当作待分析数据，留在本机。
 
+从[本机选词验证集](general/README.md#固定日常输入与主动选词)找通用错例时，优先看口语、技术表达和长句。人名、个人偏好单独看下次是否更容易选到。含义不明的片段留待核实。
+
 ## 转全拼
 
 ```sh
@@ -30,7 +32,8 @@ python -m general.badcase wom --left 今天 --target 我妈
 | 猜的词是否符合按键 | `wrongKeys` 列出不符的位置。`outsideModel` 表示目标字不在模型对应的字表内。空数组表示全部匹配 |
 | 整句有没有出来 | `whole` 是完整候选前三，`wholeRank` 是目标在全部 `count` 个完整候选中的位置。`null` 表示这次没找到 |
 | 有没有排到首行 | 比较 `firstRow` 和 `whole`，留意可单选的 `prefix` |
-| 哪个字拖了后腿 | `localBalancedRanks` 是本机 balanced 权重下各字在联合解码前的读音排名。只作对照，切换 `--resources` 不会切换这份权重 |
+| 哪个字拖了后腿 | `localModernRanks` 和 `localBalancedRanks` 分别使用本机现代中文和教材版权重，列出联合解码前的逐字排名。只输出本机存在的权重 |
+| 为什么出了前缀 | 0.2.12 的 `prefix.score.boundary` 里，`weakest` 是前面各字中最低的条件概率，`continuation` 是下一字的条件概率，两者至少相差 20 个百分点 |
 
 ## 留给下次处理
 

@@ -69,7 +69,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="+")
     modes = parser.add_mutually_exclusive_group()
-    alternatives = ["scale", "library", "library-control", "balanced-large", "adapt-community", "adapt-control"]
+    alternatives = ["modern", "scale", "library", "library-control", "balanced-large", "adapt-community", "adapt-control"]
     modes.add_argument("--fuse", choices=alternatives)
     modes.add_argument("--encoder", choices=alternatives)
     modes.add_argument("--average", choices=["adapt-community", "adapt-control"])

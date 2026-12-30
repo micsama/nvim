@@ -1,6 +1,6 @@
-# 小鹤前文 0.2.11
+# 小鹤前文 0.2.12
 
-macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **半码增强 + 成语诗文**（`lattice-phrases`），支持整句连打、末字只打首键、选定前半句后继续转换。
+macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **现代中文 + 半码 + 成语诗文**（`lattice-modern-phrases`），支持整句连打、末字只打首键、选定前半句后继续转换。
 
 [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](BADCASE.md) · [训练与评测](general/README.md) · [下一步与验收](TASKS.md)
 
@@ -26,10 +26,10 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 先[准备环境](#准备环境)和[本地模型与词表](#在另一台-mac-复用当前模型)。构建通过后才会执行安装。
 
 ```sh
-bash build-cursor.sh --phrases --check && bash build/安装小鹤.command
+bash build-cursor.sh --modern --check && bash build/安装小鹤.command
 ```
 
-- **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.2.11 · 半码增强 + 成语诗文」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
+- **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.2.12 · 现代中文 + 半码 + 成语诗文」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
 - **更新**时直接用同一条命令。小鹤正在使用时，安装器会自动切到已启用的系统「简体双拼」，退出旧进程，备份并替换程序，再切回小鹤。切换或退出失败时保留原安装。已在用其他输入源，或更新期间改选了其他输入源，安装器会保留该选择。
 - 内容相同且已经启用时跳过安装。换版的备份在 `~/Library/Application Support/FlypyLab/previous.*/old.bundle`，具体路径见安装输出。
 
@@ -41,13 +41,13 @@ bash build-cursor.sh --phrases --check && bash build/安装小鹤.command
 bash build-cursor.sh --check && open build/小鹤前文试打.app
 ```
 
-两种构建共用 `build/FlyCursor.app` 和同一个系统输入源。安装脚本使用上一次成功生成的应用。要装当前模型，请用上面的 `--phrases` 命令重新构建并安装。
+两种构建共用 `build/FlyCursor.app` 和同一个系统输入源。安装脚本使用上一次成功生成的应用。要装当前模型，请用上面的 `--modern` 命令重新构建并安装。
 
 ## 选词与按键
 
 **整句和半码**　每次最多转换 24 个音节。最后一个字可以只打首键，例如 `wom` 可以对应「我们」「我妈」「我妹」等。光标左侧的文字和本次已经选好的字共同构成前文，最多取末尾八个连续的已知汉字。
 
-**先选确定的部分**　如果模型对开头很有把握，从某个字开始明显犹豫，第二项会给出可单选的前缀。比如在「这些」后输入 `dsxihcwuhjyi`，选「东西」只消耗 `dsxi`，再按「这些东西」的前文转换 `hcwuhjyi`。直接按空格仍确认高亮项。
+**先选确定的部分**　如果前面至少两个字的确定性都比下一字高出 20 个百分点，第二项会给出可单选的前缀。整句仍排第一。比如在「这些」后输入 `dsxihcwuhjyi`，选「东西」只消耗 `dsxi`，再按「这些东西」的前文转换 `hcwuhjyi`。直接按空格仍确认高亮项。
 
 **展开逐字选**　自绘候选窗按词的实际宽度逐行排版，每行最多 9 项，同时最多显示 5 行。选字或选前缀后还有按键待转换，窗口保持展开，高亮回到新列表的第一项。下图是 `dnduvingti` 的试打结果，另见[连续选两字后](results/expanded-after-picks.png)。
 
@@ -92,7 +92,7 @@ bash build-cursor.sh --check && open build/小鹤前文试打.app
 
 ## 模型与训练
 
-`cursor-balanced` 根据双拼和已确定的汉字给每个位置打分，`lattice-half` 再考虑相邻字搭配。公开词句和本机个人词库提供额外候选与加分。前缀选择、个人学习和候选窗改版都沿用这套神经模型权重。详见[训练与解码](general/README.md#训练与解码)和[模型对照结果](results/scale.md)。
+`cursor-modern` 是在教材版上用现代中文增量续训的主模型。它根据双拼和已确定的汉字给每个位置打分，`lattice-half` 再考虑相邻字搭配。公开词句和本机个人词库提供额外候选与加分。使用 `--phrases` 仍可构建教材版作为对照。详见[训练与解码](general/README.md#训练与解码)和[模型对照结果](results/scale.md)。
 
 ### 准备环境
 
@@ -106,11 +106,12 @@ python -m pip install -r requirements.txt
 
 ### 在另一台 Mac 复用当前模型
 
-Git 中的 `checkpoints/` 只带 `social-v1` 和 `cursor-v2`。要复用现有的教材版权重和词表，在两台机器上使用相同版本的源码，将下列文件按相对路径单独复制到新机的 `flytype/`。无需复制整个 `private/`、虚拟环境或大型语料。
+Git 中的 `checkpoints/` 只带 `social-v1` 和 `cursor-v2`。要复用现有的现代中文版和词表，在两台机器上使用相同版本的源码，将下列文件按相对路径单独复制到新机的 `flytype/`。无需复制整个 `private/`、虚拟环境或大型语料。
 
 | 用途 | 相对于 `flytype/` 的文件 |
 |---|---|
-| 主模型 | `private/cursor-balanced/config.json`、`private/cursor-balanced/encoder.safetensors` |
+| 主模型 | `private/cursor-modern/config.json`、`private/cursor-modern/encoder.safetensors` |
+| 对照字表 | `private/cursor-balanced/config.json`，用于检查解码器和主模型兼容性 |
 | 联合解码器 | `private/lattice-half/config.json`、`private/lattice-half/edges.npz` |
 | 公开词句 | `private/scale-data/phrase-prior.tsv` |
 | 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/idiom/idiom-LICENSE`、`data/corpus/sources/poetry/poetry-LICENSE` |
@@ -123,6 +124,7 @@ Git 中的 `checkpoints/` 只带 `social-v1` 和 `cursor-v2`。要复用现有�
 |---|---|
 | [基础来源](data/sources.tsv)、[扩展来源](data/catalog.tsv)、[下载清单](data/downloads.tsv)、[教材](data/books.tsv) | 记录语料出处、版本和许可。原文快照留在 `data/corpus/` |
 | [教材版快照](data/training-books.sha256) | 核对主模型和解码器训练用的 8 个文件 |
+| [现代中文增量](data/training-modern.sha256) | [公开对话和技术语料续训](general/README.md#现代中文增量)，另用[本机选词验证集](general/README.md#固定日常输入与主动选词)评测 |
 | [扩容快照](data/training-scale.sha256) | 核对精选词句、词典、诗文与教材分块 |
 | [旧版快照](data/training.sha256) | 用于早期混输与[社区实验](results/community.md)。其中 `more.tsv` 和 `balanced.tsv` 与教材版不同 |
 | `private/typing-test/` | 本机输入观测、人工标注和回放。默认空格上屏不作正确答案 |
