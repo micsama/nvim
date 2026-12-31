@@ -296,8 +296,14 @@ def train_lccc():
 
 
 def evidence_rows():
+    from training.model import joint_lexicon, key_matches
     from training.model.key_matches import samples, CACHE, LIMIT
     from training.model.joint_lexicon import ROOT as lexicon
+    # A fresh FLYTYPE_RUN regenerates switch data, so its evidence caches start empty.
+    if not (CACHE / "entries.npy").exists():
+        key_matches.prepare()
+    if not (lexicon / "entries.npy").exists():
+        joint_lexicon.prepare()
     rows = []
     for name, part in samples():
         english = np.load(CACHE / (name+".npy"), mmap_mode="r")[:, :, 2*LIMIT]
