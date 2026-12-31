@@ -73,6 +73,16 @@ def export(dest, model="transduce-adapt", bits=32):
                 layers=layers, width=width, blocks=blocks)
     if boundary:
         meta["endWeight"] = .5
+    edits = RUN/"key-edits/model.safetensors"
+    if edits.exists():
+        from training.model.key_edits import LETTERS, NEAR
+        repair = load_file(edits)
+        tensors = ["emb"] + [f"{part}{i}" for i in range(6) for part in "kbgh"] + ["out", "bias"]
+        with (dest/"edits.bin").open("wb") as f:
+            for name in tensors:
+                repair.pop("repair."+name).tofile(f)
+        assert not repair
+        meta["neighbors"] = [NEAR[c] for c in LETTERS]
     (dest / "joint.json").write_text(json.dumps(meta, ensure_ascii=False))
 
 

@@ -33,13 +33,20 @@ import Foundation
       return
     }
     let scores = CommandLine.arguments.contains("--scores")
-    if scores || CommandLine.arguments.contains("--decode") {
+    let edits = CommandLine.arguments.contains("--edits")
+    if scores || edits || CommandLine.arguments.contains("--decode") {
       // Batch evaluation of complete key strings, skipping per-keystroke UI work.
       let model = try CursorModel(at: root)
       let encoder = JSONEncoder()
       while let line = readLine() {
         let fields = line.components(separatedBy: "\t")
         guard fields.count == 2 else { smokeFailure("expected context and keys") }
+        if edits {
+          let alt = model.suggestedEdit(fields[1], left: fields[0])
+          let pair = alt.map { [$0.correctedKeys!, $0.text] } ?? []
+          print(String(decoding: try encoder.encode(pair), as: UTF8.self))
+          continue
+        }
         let result = model.decode(fields[1], left: fields[0])
         let candidates = result.sentences.isEmpty ? result.first : result.sentences
         if scores {

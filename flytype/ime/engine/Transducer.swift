@@ -9,6 +9,8 @@ final class CursorModel {
   let names: [String: String]
   private let weights: Data
   private let endWeight: Float?
+  private let edits: Data?
+  private let neighbors: [String]
   private let ids: [Character: Int32]
   private let tokens: [String]
   private let choices: [String: [Int32]]
@@ -25,6 +27,7 @@ final class CursorModel {
     let width: Int32?
     let blocks: Int32?
     let endWeight: Float?
+    let neighbors: [String]?
     let tokens: [String]
     let readings: [String: String]
     let english: [String: Float]
@@ -54,6 +57,14 @@ final class CursorModel {
     english = cfg.english
     names = cfg.names ?? [:]
     endWeight = cfg.endWeight
+    neighbors = cfg.neighbors ?? []
+    if !neighbors.isEmpty {
+      let editData = try Data(contentsOf: root.appendingPathComponent("edits.bin"), options: .mappedIfSafe)
+      guard neighbors.count == 26, editData.count == key_edit_bytes() else { throw CocoaError(.fileReadCorruptFile) }
+      edits = editData
+    } else {
+      edits = nil
+    }
     let dict = Dictionary(uniqueKeysWithValues: cfg.tokens.enumerated().dropFirst(3).map {
       (Character($0.element), Int32($0.offset))
     })
@@ -85,6 +96,37 @@ final class CursorModel {
   }
 
   func knows(_ raw: String) -> Bool { english[raw.lowercased()] != nil }
+
+  /// An alternative spelling never replaces the result for the actual keys.
+  func suggestedEdit(_ raw: String, left: String) -> Entry? {
+    guard let edits, (4...48).contains(raw.utf8.count), !knows(raw) else { return nil }
+    var keys = Array(raw.utf8)
+    func valid(_ keys: [UInt8]) -> Bool {
+      stride(from: 0, to: keys.count, by: 2).allSatisfy { i in
+        choices[String(decoding: keys[i..<i+2], as: UTF8.self)] != nil
+      }
+    }
+    let missing = keys.count % 2 == 1
+    guard missing || !valid(keys) else { return nil }
+    var logp: Float = 0
+    let action = edits.withUnsafeBytes { Int(key_edit($0.baseAddress!, keys, Int32(keys.count), &logp)) }
+    let minimum = logf(0.1)
+    guard action >= 0, logp >= minimum else { return nil }
+    let pos = action / 52, letter = UInt8(97 + action % 26)
+    if missing {
+      guard action % 52 < 26, pos >= 2, pos % 2 == 0, pos + 2 < keys.count else { return nil }
+      keys.insert(letter, at: pos+1)
+    } else {
+      guard action % 52 >= 26, neighbors[Int(keys[pos]-97)].utf8.contains(letter) else { return nil }
+      keys[pos] = letter
+    }
+    guard valid(keys) else { return nil }
+    let fixed = String(decoding: keys, as: UTF8.self)
+    guard let alt = decode(fixed, left: left).sentences.first, let score = alt.score,
+          alt.text.allSatisfy({ $0.isIdeograph }), logp + score.base >= minimum else { return nil }
+    return Entry(text: alt.text, engineIndex: raw.utf8.count,
+                 score: CandidateScore(raw: score.raw, base: score.base + logp), correctedKeys: fixed)
+  }
 
   private func hints(_ raw: [UInt8], start: Int) -> [Float] {
     var features = [Float](repeating: 0, count: 5*(start+raw.count))

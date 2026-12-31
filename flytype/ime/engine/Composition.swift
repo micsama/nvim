@@ -42,6 +42,7 @@ struct Entry: Equatable {
   var isSymbol = false
   var isWord = false
   var score: CandidateScore?
+  var correctedKeys: String?
 }
 
 struct Frame {

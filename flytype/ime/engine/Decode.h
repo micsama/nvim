@@ -20,6 +20,8 @@ bool joint_scores(JointState *state, const void *data, int at, int literal,
                   int start, int count, const int32_t *ids, int choices, float *out);
 size_t word_end_bytes(int width);
 float word_end_logp(JointState *state, const void *data, int parent, int token);
+size_t key_edit_bytes(void);
+int key_edit(const void *data, const uint8_t *keys, int n, float *logp);
 size_t phrase_bytes(int width);
 bool phrase_scores(JointState *state, const void *data, int at, int start, int count,
                    const float *items, int choices, float *out);

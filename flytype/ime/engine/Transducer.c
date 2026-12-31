@@ -272,6 +272,32 @@ float word_end_logp(JointState *s, const void *data, int parent, int token) {
   return -log1pf(fminf(99.f,expf(-logit)));
 }
 
+// Per letter: insert one of 26 finals, or replace this key. The no-edit
+// action has logit zero, even when the best alternative has a negative logit.
+enum { W=96, EditLayers=6, Actions=52 };
+size_t key_edit_bytes(void) {
+  return (53*W + EditLayers*(3*W*W+3*W) + Actions*(W+1))*sizeof(float);
+}
+
+int key_edit(const void *data, const uint8_t *keys, int n, float *logp) {
+  static const int32_t dilation[EditLayers]={1,2,4,8,2,1};
+  int32_t tokens[48];
+  float scratch[5*48][W], logits[48*Actions];
+  if (n<4 || n>48) return -1;
+  for (int i=0;i<n;i++) {
+    if (keys[i]<'a' || keys[i]>'z') return -1;
+    tokens[i]=keys[i]-'a'+1+(i%2)*26;
+  }
+  const float *head=parallel(data,53,n,W,EditLayers,dilation,tokens,scratch);
+  dense(head,scratch[0],logits,n,W,Actions);
+  int best=0;
+  for (int i=1;i<n*Actions;i++) if (logits[i]>logits[best]) best=i;
+  float total=expf(-logits[best]);
+  for (int i=0;i<n*Actions;i++) total+=expf(logits[i]-logits[best]);
+  *logp=-logf(total);
+  return best;
+}
+
 // Same features and order as PhraseEvidence. The base scores are log probabilities.
 // Re-normalizing after the residual keeps paths at different offsets comparable.
 // Layout: query (K+H)x8 and bias, hidden 18x32 and bias, out 32x1 and bias.

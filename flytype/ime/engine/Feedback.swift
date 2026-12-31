@@ -163,7 +163,7 @@ final class FeedbackSession {
     }.prefix(3).map(\.text) : []
     picks.append(
       .init(
-        left: recording ? context : "", keys: String(keys.prefix(entry.engineIndex)).lowercased(),
+        left: recording ? context : "", keys: entry.correctedKeys ?? String(keys.prefix(entry.engineIndex)).lowercased(),
         query: keys.lowercased(), text: entry.text, rank: rank, top: top.map(\.text),
         action: action, beforePersonal: model.hasPrefix("transduce-phrases") ? nil : baseline,
         scores: scored, selectedScore: entry.score))

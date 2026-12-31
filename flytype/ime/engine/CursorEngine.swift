@@ -112,6 +112,10 @@ final class CursorEngine: ConversionEngine {
         if text != e.text { pool[i] = Entry(text: text, engineIndex: e.engineIndex, score: e.score) }
       }
     }
+    if learned == nil, let alt = model.suggestedEdit(pending, left: left),
+       !pool.contains(where: { $0.text == alt.text }) {
+      pool.insert(alt, at: 1)
+    }
     let code = Xiaohe.hanKeys(String(keys.prefix(2)))
     var seen = Set(pool.map(\.text))
     for entry in prediction.first where seen.insert(entry.text).inserted { pool.append(entry) }
