@@ -7,12 +7,12 @@ import re
 
 import numpy as np
 
-from training.model.key_actions import Alphabet, OUT, han_keys
+from training.model.key_actions import Alphabet, OUT, RUN, han_keys
 from training.model.key_lexicon import DATA, Hints
 from training.model.key_matches import samples
 
-ROOT = OUT / "joint-lexicon"
-PUBLIC = ROOT / "public.tsv"
+ROOT = RUN / "joint-lexicon"
+PUBLIC = OUT / "joint-lexicon/public.tsv"
 PUBLIC_LIMIT, PERSONAL_LIMIT = 8, 2
 WIDTH = PUBLIC_LIMIT + PERSONAL_LIMIT
 
@@ -143,6 +143,7 @@ def simulate(lex, rng, raw, target, offsets):
 def prepare():
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     lex = Lexicon(abc)
+    ROOT.mkdir(parents=True, exist_ok=True)
     rng = random.Random(541)
     labels = list(abc.choices.values())
     # Save table indices, not dense floats for every padded position.

@@ -6,9 +6,14 @@ import string
 
 import numpy as np
 
+import os
+
 from training.corpus.dataset import ROOT
 
 OUT = ROOT / "private/key-actions"
+# FLYTYPE_RUN=<name> writes regenerated switch data, its caches and new stages under
+# runs/<name>/, leaving the installed model's inputs untouched. Loads fall back to OUT.
+RUN = OUT / "runs" / os.environ["FLYTYPE_RUN"] if os.environ.get("FLYTYPE_RUN") else OUT
 PAD, START, UNKNOWN = range(3)
 COPY = 0
 # Zero initial followed by the final key, alongside the usual two-letter spelling.

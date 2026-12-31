@@ -120,7 +120,15 @@ def mix(large, technical):
     evaluate_history(name)
 
 
-def domains(seed):
+def lccc(source):
+    """Dialogue continuation of a base text model, the same schedule as mac-lm-lccc."""
+    mx.random.seed(m.SEED)
+    m.train(source+"-lccc", m.load(source), m.language_rows(lccc=True), m.language_loss,
+            {"history": .00055}, tokens=12288, warmup=180)
+    evaluate_history(source+"-lccc", domains=True)
+
+
+def domains(seed, sources=(("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")), tag="domains-v1"):
     # Mix domains inside each length bucket. Every row runs once, including wiki.
     shares = {"chat": 10, "community": 2, "lccc": 10, "wiki": 22, "news": 14,
               "course": 14, "mdn": 10, "v2ex": 12, "literature": 2, "idiom": 4}
@@ -140,13 +148,14 @@ def domains(seed):
     def loss(params, batch):
         return m.language_loss(params, batch[:, 1:], weights[batch[:, 0]])
 
-    for source, size in (("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")):
-        name = f"domains-v1-{size}-{seed}"
+    for source, size in sources:
+        name = f"{tag}-{size}-{seed}"
         mx.random.seed(seed)
         m.train(name, m.load(source), rows, loss, {"history": .00025},
                 tokens=12288, warmup=120, seed=seed)
         evaluate_history(name, domains=True)
-    evaluate_history("mac-lm-lccc", domains=True)
+    if tag == "domains-v1":
+        evaluate_history("mac-lm-lccc", domains=True)
 
 
 def four_layers(weights):
@@ -188,7 +197,8 @@ def shrink(distill):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains"))
+    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains",
+                                               "lccc", "domains-v2"))
     parser.add_argument("--width", type=int, default=384)
     parser.add_argument("--layers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=m.SEED)
@@ -200,6 +210,11 @@ if __name__ == "__main__":
             evaluate_history(stage)
     elif args.experiment == "domains":
         domains(args.seed)
+    elif args.experiment == "lccc":
+        lccc("probe-lm-6x384-206")
+    elif args.experiment == "domains-v2":
+        # Start from models that already read the LCCC dialogue shards.
+        domains(args.seed, (("mac-lm-lccc", "4x256"), ("probe-lm-6x384-206-lccc", "6x384")), "domains-v2")
     elif args.experiment == "lm":
         language(args.width, args.layers, args.seed)
     elif args.experiment in ("mix", "dialogue"):

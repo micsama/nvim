@@ -5,11 +5,11 @@ import math
 
 import numpy as np
 
-from training.model.key_actions import Alphabet, OUT, START
+from training.model.key_actions import Alphabet, OUT, RUN, START
 from training.model.key_lexicon import Hints
 
 LIMIT = 4
-CACHE = OUT / "matched-data"
+CACHE = RUN / "matched-data"
 
 
 class Matches:
@@ -87,7 +87,7 @@ class Matches:
 def samples():
     rng = np.random.default_rng(147)
     for name in ("direct-data", "switch-data"):
-        with np.load(OUT / name / "rows.npz") as data:
+        with np.load((RUN if name == "switch-data" else OUT) / name / "rows.npz") as data:
             for k in sorted(data.files):
                 rows = data[k]
                 yield name+"-"+k, rows[rng.permutation(len(rows))[:len(rows)//2]]
@@ -96,7 +96,7 @@ def samples():
 def prepare():
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     index = Matches(abc, Hints())
-    CACHE.mkdir(exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
     np.save(CACHE / "entries.npy", index.entries)
     letters = np.array([ord(c) if c and c.isascii() else 32 for c in abc.tokens], np.uint8)
     for name, rows in samples():

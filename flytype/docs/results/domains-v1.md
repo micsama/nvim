@@ -35,3 +35,15 @@ python -m training.eval.probe_mlx domains
 ```
 
 首次冻结后直接复用本机 `private/domains-v1/`。新闻和维基文库下载使用公开站点的当前内容，异机重新下载可能导致数量变化。原生候选另用 `python -m training.eval.domain_eval --resources build/FlyCursor.app/Contents/Resources`。
+
+## domains-v1 续训结果
+
+同音字首选准确率（按完整按键给出正确前文，只比文字模型；`python -m training.eval.probe_mlx domains` 的输出，原始日志在本机 `private/logs/domains-v1-mlx.log`）：
+
+| 文字模型 | 长句 | 技术 | 词 | 成语 | 新闻 | 维基 | 课程 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mac-lm-lccc（v0.3.0-mlx 所用） | 0.858 | 0.795 | 0.893 | 0.335 | 0.653 | 0.605 | 0.757 |
+| domains-v1-4x256-206 | 0.820 | 0.840 | 0.877 | 0.361 | 0.745 | 0.707 | 0.821 |
+| domains-v1-6x384-206 | 0.831 | 0.849 | 0.887 | 0.393 | 0.767 | 0.729 | 0.833 |
+
+结论：书面、技术、成语明显上升，日常长句和常用词下降。原因是续训起点 `mac-lm` 还没读过 LCCC 对话，续训又把对话比例压到约两成。带回放的 `domains-v1-6x384-rehearsal` 中途停掉，没有结果。这两个模型都没接入联合训练，所以没有整句首选率。后续见 [round-0.4](round-0.4.md)。

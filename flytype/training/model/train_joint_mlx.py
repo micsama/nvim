@@ -1,5 +1,6 @@
 """Train the native transducer on Apple Silicon. Keep the exporter tensor layout."""
 import argparse
+import os
 import json
 import math
 import time
@@ -9,7 +10,7 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 
-from training.model.key_actions import Alphabet, OUT, START, UNKNOWN, ROOT, paired_rows
+from training.model.key_actions import Alphabet, OUT, RUN, START, UNKNOWN, ROOT, paired_rows
 
 ABC = Alphabet(json.loads((OUT / "table.json").read_text()))
 VOCAB = len(ABC.tokens)
@@ -155,14 +156,14 @@ def base_rows():
 def focused_rows():
     rows = []
     for split in ("direct-data", "switch-data"):
-        with np.load(OUT / split / "rows.npz") as parts:
+        with np.load((RUN if split == "switch-data" else OUT) / split / "rows.npz") as parts:
             rows.extend(parts[k] for k in parts.files)
     return rows
 
 
 def save(params, stage, info):
-    dest = OUT / stage
-    dest.mkdir(exist_ok=True)
+    dest = RUN / stage
+    dest.mkdir(parents=True, exist_ok=True)
     weights = {group+"."+name: value for group, p in params.items() for name, value in p.items()}
     tmp = dest / "next.safetensors"
     mx.save_safetensors(str(tmp), weights)
@@ -172,7 +173,8 @@ def save(params, stage, info):
 
 def load(stage):
     params = {}
-    for key, value in mx.load(str(OUT / stage / "model.safetensors")).items():
+    path = RUN / stage / "model.safetensors"
+    for key, value in mx.load(str(path if path.exists() else OUT / stage / "model.safetensors")).items():
         group, name = key.split(".", 1)
         params.setdefault(group, {})[name] = value
     return params
@@ -390,7 +392,9 @@ def objective(tables=None, teacher=None):
 
 
 def train_joint():
-    params = {**load("mac-switch"), **load("mac-lm-lccc"), "fuse": initialize("fuse")}
+    # FLYTYPE_HISTORY picks the text model the fuse layer is trained against.
+    history = os.environ.get("FLYTYPE_HISTORY", "mac-lm-lccc")
+    params = {**load("mac-switch"), **load(history), "fuse": initialize("fuse")}
     rows = list(paired_rows(ABC, focused_rows()+base_rows()))
     train("mac-joint", params, rows, objective(),
           {"keys": .000095, "history": .00014, "fuse": .001}, tokens=6144)

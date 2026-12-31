@@ -7,11 +7,12 @@ import re
 
 import numpy as np
 
-from training.model.key_actions import Alphabet, OUT, ROOT, add
+from training.model.key_actions import Alphabet, OUT, ROOT, RUN, add
 from training.corpus.key_direct_data import held_keys
+from training.corpus.prepare import convert
 
 DATA = ROOT / "data/corpus"
-DEST = OUT / "switch-data"
+DEST = RUN / "switch-data"
 WORD = re.compile("[A-Za-z0-9]+")
 
 
@@ -59,7 +60,7 @@ def english_sources():
 
 
 def prepare():
-    DEST.mkdir(exist_ok=True)
+    DEST.mkdir(parents=True, exist_ok=True)
     rng = random.Random(122)
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     held = held_keys()
@@ -104,9 +105,26 @@ def prepare():
                     while end < min(len(text), b+4) and not text[end].isascii():
                         end += 1
                     emit("switch-out", a, end, rng.random() < .4)
-                    if end-b >= 2:
+                    # People often commit an English word, then type a character or two.
+                    if end > b:
                         emit("after-english", b, end, rng.random() < .4)
+                    if end-b >= 2:
+                        emit("after-english-short", b, b+rng.choice([1, 1, 2]), rng.random() < .4)
         print(stats, flush=True)
+
+        def pieces(kind=""):
+            if len(text) >= 12 and rng.random() < .42:
+                emit(kind+"long", 0, len(text), rng.random() < .45)
+                return
+            cuts = segment(text)
+            starts = [i for i in range(1, len(cuts)-1) if len(text)-cuts[i] >= 2]
+            if not starts:
+                return
+            i = rng.choice(starts)
+            j = min(len(cuts)-1, i+rng.choice([1, 1, 2, 3, 4]))
+            if cuts[j]-cuts[i] < 2:
+                j += 1
+            emit(kind+"phrase", cuts[i], cuts[j], rng.random() < .45)
 
         english = False
         file = "modern"
@@ -117,18 +135,27 @@ def prepare():
             source = ref.partition(":")[0]
             style = ("dialogue" if source in ("lccc", "dulemon", "crosswoz") else
                      "forum" if source in ("v2ex", "tieba") else "technical")
-            if len(text) >= 12 and rng.random() < .42:
-                emit("long", 0, len(text), rng.random() < .45)
+            pieces()
+        print(stats, flush=True)
+
+        # Written, course and idiom text from the training side of domains-v1, so the
+        # fuse layer sees the registers the text model learned there.
+        from training.corpus.domain_data import sources as domain_sources
+        rates = {"wiki": .015, "news": .14, "course": .5, "literature": .4, "idiom": .5}
+        for number, (source, file, text) in enumerate(domain_sources(), 1):
+            if source not in rates or len(text) < 4 or rng.random() >= rates[source]:
+                continue
+            try:
+                keys = convert(text)["keys"]
+            except (ValueError, KeyError):
+                continue
+            if len(keys) != 2*len(text):
+                continue
+            style = source
+            if source == "idiom" and len(text) <= 12:
+                emit("domain-idiom", 0, len(text), rng.random() < .45)
             else:
-                cuts = segment(text)
-                starts = [i for i in range(1, len(cuts)-1) if len(text)-cuts[i] >= 2]
-                if not starts:
-                    continue
-                i = rng.choice(starts)
-                j = min(len(cuts)-1, i+rng.choice([1, 1, 2, 3, 4]))
-                if cuts[j]-cuts[i] < 2:
-                    j += 1
-                emit("phrase", cuts[i], cuts[j], rng.random() < .45)
+                pieces("domain-")
     arrays = {str(w): np.stack(rows) for (_, w), rows in buckets.items()}
     np.savez_compressed(DEST / "rows.npz", **arrays)
     stats["total"] = len(seen)
