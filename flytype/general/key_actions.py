@@ -11,6 +11,13 @@ from general.dataset import ROOT
 OUT = ROOT / "private/key-actions"
 PAD, START, UNKNOWN = range(3)
 COPY = 0
+# Zero initial followed by the final key, alongside the usual two-letter spelling.
+ALIASES = {"ad": "ai", "aj": "an", "ac": "ao", "ew": "ei", "ef": "en", "oz": "ou"}
+
+
+def han_keys(raw):
+    """Normalize a Han span only, starting at its own syllable boundary."""
+    return "".join(ALIASES.get(raw[i:i+2], raw[i:i+2]) for i in range(0, len(raw), 2))
 
 
 class Alphabet:
@@ -53,13 +60,40 @@ class Alphabet:
                     raise ValueError("literal must match the original key")
                 slot, width = COPY, 1
             else:
+                k = ALIASES.get(k, k)
                 slot, width = self.choices.get(k, "").index(c) + 1, len(k)
-            steps.append((offset + pos, prev, self.code(raw, pos), slot))
+            steps.append((offset + pos, prev, self.index.get(k, 0), slot))
             pos += width
             prev = self.ids[c]
         if pos != len(raw):
             raise ValueError("unconsumed keys")
         return steps
+
+
+def paired_rows(abc, rows):
+    """Give the same legal slots to both spellings, preserving every literal action."""
+    second = np.zeros(len(abc.choices), np.int16)
+    copies = np.zeros((128, 128), np.int16)
+    for alias, canonical in ALIASES.items():
+        index = abc.index[canonical]
+        second[index] = abc.ids[alias[1]]
+        copies[abc.ids[alias[0]], abc.ids[alias[1]]] = index
+    for part in rows:
+        # Cached Latin examples can predate the additional legal Han actions.
+        r, j = np.nonzero((part[:, 4] == 0) & (part[:, 3] == 0))
+        pos = part[r, 1, j]
+        new = copies[part[r, 0, pos], part[r, 0, np.minimum(pos+1, part.shape[-1]-1)]]
+        r, j = r[new > 0], j[new > 0]
+        if len(r):
+            part = part.copy()
+            part[r, 3, j] = new[new > 0]
+        yield part
+        r, j = np.nonzero((part[:, 4] > 0) & (second[part[:, 3]] != 0))
+        if len(r):
+            source, dest = np.unique(r, return_inverse=True)
+            paired = part[source]
+            paired[dest, 0, part[r, 1, j]+1] = second[part[r, 3, j]]
+            yield paired
 
 
 def reserved():

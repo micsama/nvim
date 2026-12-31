@@ -7,6 +7,7 @@ import sys
 from pypinyin.constants import PINYIN_DICT
 from pypinyin.contrib.tone_convert import to_normal
 from general.prepare import encode, root
+from general.key_actions import ALIASES
 
 
 @cache
@@ -34,7 +35,7 @@ def full_pinyin(keys):
         if len(code) == 1:
             parts.append({"v": "zh", "i": "ch", "u": "sh"}.get(code, code) + "*")
         else:
-            parts.append(lookup().get(code, f"[{code}?]").replace("v", "ü"))
+            parts.append(lookup().get(ALIASES.get(code, code), f"[{code}?]").replace("v", "ü"))
     return " ".join(parts)
 
 

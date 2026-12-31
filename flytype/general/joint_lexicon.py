@@ -7,7 +7,7 @@ import re
 
 import numpy as np
 
-from general.key_actions import Alphabet, OUT
+from general.key_actions import Alphabet, OUT, han_keys
 from general.key_lexicon import DATA, Hints
 from general.key_matches import samples
 
@@ -69,6 +69,7 @@ class Lexicon:
 
     def remember(self, raw, word, strength):
         """Strength is the decayed local evidence, normalized to [0, 1]."""
+        raw = han_keys(raw)
         if not 0 < strength <= 1:
             raise ValueError("invalid strength")
         for code in ([raw, raw[:-1]] if len(raw)%2 == 0 else [raw]):
@@ -82,6 +83,7 @@ class Lexicon:
         if not self.enabled:
             return result
         for start in range(len(raw)-2):
+            span = han_keys(raw[start:start+(24 if self.personal else 8)])
             def add(term):
                 word, entries = term
                 for i, features in enumerate(entries):
@@ -89,13 +91,13 @@ class Lexicon:
 
             # A half syllable is legal only at the very end of the composition.
             for size in (8, 6, 4):
-                code = raw[start:start+size]
+                code = span[:size]
                 if len(code) >= size-1:
                     for term in self.groups.get(code, ()):
                         add(term)
             if self.personal:
                 for size in range(4, min(24,len(raw)-start+1)+1, 2):
-                    for term in self.personal.get(raw[start:start+size], {}).values():
+                    for term in self.personal.get(span[:size], {}).values():
                         add(term)
             if simulated and start in simulated:
                 add(simulated[start])

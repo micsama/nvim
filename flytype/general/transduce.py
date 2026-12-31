@@ -11,7 +11,7 @@ from torch.nn import functional as F
 from safetensors.torch import load_file, save_file
 
 from general.causal import D, DIR as LM, History, alphabet
-from general.key_actions import OUT, START
+from general.key_actions import ALIASES, OUT, START, paired_rows
 from general.key_denoise import Denoiser
 from general.key_e2e import batches
 from general.key_matches import CACHE, LIMIT, samples
@@ -149,6 +149,8 @@ class Transducer(nn.Module):
         self.limited = limited
         self.abc = alphabet()
         self.keys = Denoiser(self.abc, "large")
+        for alias, code in ALIASES.items():
+            self.keys.lookup[self.abc.ids[alias[0]], self.abc.ids[alias[1]]] = self.abc.index[code]
         self.history = History(len(self.abc.tokens))
         self.fuse = nn.Sequential(nn.Linear(384+D, 256), nn.SiLU(), nn.Linear(256, 385))
         nn.init.zeros_(self.fuse[-1].weight)
@@ -247,7 +249,6 @@ class Transducer(nn.Module):
 
 def train(words, extend, limited, english, adapt, lccc=False, focus=False, phrases=False):
     from general.key_lexicon import Hints
-    from general.key_model import data
     suffix = next((s for active, s in ((extend, "-more"), (words, "-words"), (adapt, "-adapt"), (focus, "-focus"),
                                       (limited, "-limited"), (english, "-english"), (phrases, "-phrases")) if active), "")
     adapt = adapt or focus
@@ -282,7 +283,8 @@ def train(words, extend, limited, english, adapt, lccc=False, focus=False, phras
     if extend:
         rng = np.random.default_rng(206)
         for split in ("train", "extra"):
-            arrays = data(split, False)
+            rows = (np.load(path) for path in sorted(OUT.glob(split+"-*.npy")))
+            arrays = [torch.from_numpy(part).cuda() for part in paired_rows(net.abc, rows)]
             counts[split] = sum(map(len, arrays))
             assert counts[split] > 0
             for arr in arrays:

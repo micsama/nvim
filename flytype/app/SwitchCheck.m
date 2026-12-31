@@ -48,26 +48,56 @@ static BOOL check(NSWindow *window, NSTextView *view, BOOL chinese) {
   return !view.hasMarkedText && [view.string isEqual:(chinese ? @"你好" : @"nihc ")];
 }
 
+@interface TimedView : NSTextView
+@property NSTimeInterval markedAt;
+@end
+
+@implementation TimedView
+- (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range {
+  [super setMarkedText:text selectedRange:selection replacementRange:range];
+  self.markedAt = NSProcessInfo.processInfo.systemUptime;
+}
+@end
+
+static void summarize(NSString *label, NSMutableArray<NSNumber *> *times) {
+  [times sortUsingSelector:@selector(compare:)];
+  printf("%s n=%lu p50/p95/p99 ms %.3f %.3f %.3f\n", label.UTF8String,
+         (unsigned long)times.count, times[times.count/2].doubleValue,
+         times[times.count*95/100].doubleValue, times[times.count*99/100].doubleValue);
+}
+
 // Two complete 128-key batches even if the first batch contains earlier keys.
-static BOOL profile(NSWindow *window, NSTextView *view) {
+static BOOL profile(NSWindow *window, TimedView *view) {
   if (!selectSource(@"com.apple.keylayout.ABC") ||
       !selectSource(@"local.inputmethod.Xiaohe.Shuangpin")) return NO;
   // womfmktmzdquba + Escape. Do not submit synthetic training feedback.
   CGKeyCode codes[] = {13, 31, 46, 3, 46, 40, 17, 46, 6, 2, 12, 32, 11, 0, 53};
+  NSMutableArray *marked = [NSMutableArray array], *handled = [NSMutableArray array];
   for (int n = 0; n < 18; ++n) {
     for (int i = 0; i < 15; ++i) {
       if (!window.keyWindow) return NO;
       CGEventRef key = CGEventCreateKeyboardEvent(NULL, codes[i], true);
       CGEventSetFlags(key, 0);
-      [window sendEvent:[NSEvent eventWithCGEvent:key]];
+      NSEvent *event = [NSEvent eventWithCGEvent:key];
+      view.markedAt = 0;
+      NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+      [window sendEvent:event];
+      NSTimeInterval end = NSProcessInfo.processInfo.systemUptime;
       CFRelease(key);
       pump(0.05);
       if (view.hasMarkedText != (i < 14)) {
         fprintf(stderr, "Unexpected composition at sequence %d key %d\n", n + 1, i + 1);
         return NO;
       }
+      if (i < 14) {
+        if (view.markedAt < start || view.string.length != i+1) return NO;
+        [marked addObject:@((view.markedAt-start)*1000)];
+        [handled addObject:@((end-start)*1000)];
+      }
     }
   }
+  summarize(@"host to marked text", marked);
+  summarize(@"host sendEvent", handled);
   return view.string.length == 0;
 }
 
@@ -78,7 +108,7 @@ int main(int argc, char **argv) {
     [NSApp finishLaunching];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(300, 400, 500, 120)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    NSTextView *view = [[NSTextView alloc] initWithFrame:window.contentView.bounds];
+    TimedView *view = [[TimedView alloc] initWithFrame:window.contentView.bounds];
     window.contentView = view;
     window.title = @"小鹤切换测试";
     [window makeKeyAndOrderFront:nil];

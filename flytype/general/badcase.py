@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from general.keymap import full_pinyin
+from general.key_actions import han_keys
 from general.prepare import READ
 from general.review import LOG, read
 from general.typing_test import BUILD, OUT, samples
@@ -35,7 +36,7 @@ def mismatches(keys, word, table):
                 wrong.append(i)
             offset += 1
         else:
-            code = keys[offset:offset+2]
+            code = han_keys(keys[offset:offset+2])
             if not any(ch in chars for k, chars in table.items() if k.startswith(code)):
                 wrong.append(i)
             offset += len(code)

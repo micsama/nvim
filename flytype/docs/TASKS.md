@@ -1,8 +1,8 @@
 # 小鹤前文 · 下一步与验收
 
-**当前安装**　甲 0.2.13 过渡版，乙方案在本机重训（2026-12-31）。
+**当前安装**　乙 0.3.0 · `transduce-phrases-lccc-qat`，2026-12-31 在本机训练并安装。[本机对照和待查错例](results/mac-mlx.md)。
 
-**仓库构建**　0.3.0 · 乙 · 中英联合模型（`transduce-adapt`）。[查重后的测试结果与原生推理](results/transduce.md)。已验证自动切换、安装和恢复小鹤。
+**脚本默认构建**　0.3.0 · 乙 · 中英联合模型（`transduce-adapt`）。[查重后的测试结果与原生推理](results/transduce.md)。已验证自动切换、安装和恢复小鹤。
 
 [安装与使用](../README.md) · [错例排查工具](BADCASE.md) · [训练与解码](TRAINING.md) · [公开评测与取舍](results/scale.md)
 

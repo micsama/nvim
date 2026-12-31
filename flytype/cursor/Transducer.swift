@@ -46,7 +46,9 @@ final class CursorModel {
       (Character($0.element), Int32($0.offset))
     })
     ids = dict
-    choices = cfg.readings.mapValues { [0] + $0.compactMap { dict[$0] } }
+    var choices = cfg.readings.mapValues { [Int32(0)] + $0.compactMap { dict[$0] } }
+    for (alias, code) in Xiaohe.aliases { choices[alias] = choices[code] }
+    self.choices = choices
     readings = try decoder.decode([String: String].self,
       from: Data(contentsOf: root.appendingPathComponent("readings.json")))
     weights = try Data(contentsOf: root.appendingPathComponent("joint.bin"), options: .mappedIfSafe)
@@ -123,14 +125,26 @@ final class CursorModel {
       return result
     }
     return weights.withUnsafeBytes { bytes in
-      infer(raw, left: left, personal: personal, store: store, data: bytes.baseAddress!)
+      let data = bytes.baseAddress!
+      let original = infer(raw, left: left, personal: personal, store: store, data: data)
+      let han = Xiaohe.hanKeys(raw)
+      // English can contain the same pairs (e.g. "readme"). Share a reading
+      // only if the model resolved the entire input as Chinese.
+      guard han != raw, original.sentences.first?.text.allSatisfy({ $0.isIdeograph }) == true
+      else { return original }
+      return infer(raw, left: left, personal: personal, store: store, data: data, spelling: han)
     }
   }
 
   private func infer(_ raw: String, left: String, personal: [String: Float],
-                     store: PersonalLexicon?, data: UnsafeRawPointer) -> Prediction {
+                     store: PersonalLexicon?, data: UnsafeRawPointer, spelling: String? = nil) -> Prediction {
     let input = Array(raw.utf8)
-    let prefix = left.unicodeScalars.suffix(contextLength).map { ids[Character($0)] ?? 2 }
+    // Training prefixes are contiguous text. A separator starts a new span,
+    // instead of sending an unknown token and an unrelated clause to both towers.
+    let span = left.unicodeScalars.suffix(contextLength).reversed().prefix {
+      CharacterSet.alphanumerics.contains($0)
+    }
+    let prefix = span.reversed().map { ids[Character($0)] ?? 2 }
     let history: [Int32] = [1] + prefix
     let keys = raw.compactMap { ids[$0] }
     guard keys.count == input.count else { return Prediction() }
@@ -144,7 +158,8 @@ final class CursorModel {
     JointProfile.sample.hint += KeyTiming.ms(hintStart)
     let encodeStart = KeyTiming.now()
     #endif
-    guard joint_encode(state, data, Int32(start+keys.count), prefix + [1] + keys, features)
+    let encoded = spelling?.compactMap { ids[$0] } ?? keys
+    guard joint_encode(state, data, Int32(start+keys.count), prefix + [1] + encoded, features)
     else { return Prediction() }
     #if JOINT_PROFILE
     JointProfile.sample.encoder += KeyTiming.ms(encodeStart)
@@ -303,9 +318,10 @@ private final class PhraseTable {
     let personal = store?.hasTerms == true
     let now = Date()
     for start in 0...(input.count-3) {
+      let span = Xiaohe.hanKeys(String(decoding: input[start...].prefix(personal ? 24 : 8), as: UTF8.self))
       for size in stride(from: personal ? 24 : 8, through: 4, by: -2) {
         guard start+size <= input.count+1 else { continue }
-        let code = String(decoding: input[start..<min(start+size,input.count)], as: UTF8.self)
+        let code = String(span.prefix(size))
         func add(_ word: String, _ count: Int, _ top: Int, _ strength: Float) {
           let n = word.count
           guard 2*n == size else { return }

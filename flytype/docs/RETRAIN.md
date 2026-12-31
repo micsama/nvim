@@ -1,6 +1,18 @@
 # 跨机复训与 INT4 试打
 
-切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。下列命令从已有的 switch-large 按键主干重训，其他电脑还需基础训练输入。个人词表、反馈日志和本地错例不参与同步。
+切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。CUDA 流程从已有的 switch-large 按键主干重训，其他电脑还需基础训练输入。个人词表、反馈日志和本地错例不参与同步。
+
+## Apple Silicon 训练
+
+在 `flytype/` 使用 [Mac 环境](../README.md#准备环境)。准备下面 CUDA 流程列出的训练输入和两个缓存目录，MLX 会自行训练按键主干，无需 `switch-large/model.safetensors`。按顺序执行，各阶段可从前一个已完成的检查点继续。输出目录与 CUDA 版同名，若要比较两台机器，请先另存各自的权重。
+
+```sh
+for stage in keys switch history lccc joint phrases qat; do
+  .venv/bin/python -u -m general.train_joint_mlx "$stage" || break
+done
+```
+
+[本机记录](results/mac-mlx.md)列出了轮次和耗时。MLX 直接监督按键对应的输出动作，基础文字训练两轮，LCCC 续训一轮，联合训练一轮。架构和导出格式与 CUDA 版一致，训练日程有区别。安装见[当前模型](../README.md#使用当前模型)。
 
 ## Linux 或 WSL 训练
 

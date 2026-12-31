@@ -13,6 +13,7 @@ from torch.nn.utils.rnn import pad_sequence
 from safetensors.torch import load_file
 
 from general.transduce import Transducer, OUT, START
+from general.key_actions import han_keys
 from general.key_lexicon import Hints
 from general.key_matches import Matches, LIMIT
 from general.joint_lexicon import Lexicon, PUBLIC_LIMIT, WIDTH, select
@@ -85,6 +86,18 @@ class Replay:
 
 @torch.inference_mode()
 def search(net, queries, beam=4, *, lm_only=False, cache=None):
+    queries = [(re.split(r"[\W_]", left)[-1], raw) for left, raw in queries]
+    result = _search(net, queries, beam, lm_only, cache)
+    retry = [i for i, (_, raw) in enumerate(queries)
+             if han_keys(raw) != raw and result[i] and all(not c.isascii() for c in result[i][0])]
+    if retry:
+        normalized = _search(net, [queries[i] for i in retry], beam, lm_only, cache, normalize=True)
+        for i, candidates in zip(retry, normalized, strict=True):
+            result[i] = candidates
+    return result
+
+
+def _search(net, queries, beam, lm_only, cache, normalize=False):
     abc = net.abc
     device = net.allowed.device
     tokens = [abc.input(l, r) for l, r in queries]
@@ -98,7 +111,11 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
         for i, (_, raw) in enumerate(queries):
             matches[i, starts[i]:len(tokens[i])] = net.matches.lookup(raw)[:, 2*LIMIT]
         matches = torch.from_numpy(matches).to(device)
-    enc = None if lm_only else net.encode(ids, matches)
+    encoded = ids
+    if normalize:
+        spellings = [torch.tensor(abc.input(l, han_keys(r))) for l, r in queries]
+        encoded = pad_sequence(spellings, batch_first=True).to(device)
+    enc = None if lm_only else net.encode(encoded, matches)
     memory = net.focus.prepare(enc, ids) if net.focus is not None and not lm_only else None
     source = [[START]+s[:off-1] for s,off in zip(tokens, starts, strict=True)]
     beams = [[{"":0.}] + [{} for _ in raw] for _,raw in queries]
@@ -178,7 +195,7 @@ def search(net, queries, beam=4, *, lm_only=False, cache=None):
             raw = queries[r][1]
             bucket = beams[r]
             insert(bucket[off+1], text+raw[off], prev+vs[0])
-            key = raw[off:off+2]
+            key = han_keys(raw[off:off+2])
             for v, slot in zip(vs[1:1+beam],js,strict=True):
                 if math.isfinite(v):
                     insert(bucket[off+len(key)], text+abc.choices[key][slot], prev+v)

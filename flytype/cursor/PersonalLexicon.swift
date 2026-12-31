@@ -51,6 +51,7 @@ final class PersonalLexicon {
 
   func bonuses(_ keys: String, at now: Date = Date()) -> [String: Float] {
     guard enabled, !failed, !terms.isEmpty, (3...24).contains(keys.utf8.count) else { return [:] }
+    let keys = Xiaohe.hanKeys(keys)
     var result: [String: Float] = [:]
     func add(_ code: String, _ weight: Double) {
       guard let rows = terms[code] else { return }
@@ -95,7 +96,7 @@ final class PersonalLexicon {
     guard enabled, !failed, (2...12).contains(text.count), text.allSatisfy({ $0.isIdeograph }),
       (keys.utf8.count + 1) / 2 == text.count, keys.utf8.allSatisfy({ (97...122).contains($0) })
     else { return nil }
-    return add(text, keys: keys, amount: Double(min(3, choices)), at: now)
+    return add(text, keys: Xiaohe.hanKeys(keys), amount: Double(min(3, choices)), at: now)
   }
 
   private func add(_ text: String, keys: String, amount: Double, at now: Date) -> Change {

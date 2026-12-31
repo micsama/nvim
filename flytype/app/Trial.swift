@@ -134,8 +134,22 @@ import AppKit
       }
       edit.string = ""
       edit.setSelectedRange(NSRange(location: 0, length: 0))
+      // Space commits the displayed winner. Test the reference phrase separately
+      // so a different homophone ranking is distinguishable from a commit bug.
       for c in "nihcuijp" { press(String(c)) }
+      guard let first = engine.frame.items.first, first.engineIndex == 8 else {
+        smokeFailure("missing whole candidate")
+      }
+      print("nihcuijp first", first.text)
       press(" ", 49)
+      smokeCheck(!edit.hasMarkedText() && edit.string == first.text)
+      edit.string = ""
+      edit.setSelectedRange(NSRange(location: 0, length: 0))
+      for c in "nihcuijp" { press(String(c)) }
+      guard let world = engine.frame.items.prefix(3).firstIndex(where: { $0.text == "你好世界" }) else {
+        smokeFailure("你好世界 missing from top three")
+      }
+      press(String(world + 1))
       press(",")
       smokeCheck(edit.string == "你好世界，", edit.string)
       for c in "ifyu" { press(String(c)) }

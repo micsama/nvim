@@ -1,8 +1,8 @@
 # 小鹤前文 0.3.0
 
-macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **乙 · 中英联合模型**（`transduce-adapt`），支持整句连打、末字只打首键、选定前半句后继续转换。
+macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **乙 · 中英联合模型**（`transduce-phrases-lccc-qat`，INT4），支持整句连打、末字只打首键、选定前半句后继续转换。
 
-> 2026-12-31：本机系统输入法暂时装的是甲 0.2.13 过渡版（由 `build/local-shell/` 构建），乙方案仍在重训。仓库里的 `build-cursor.sh` 构建的是本文描述的 0.3.0。
+> 2026-12-31 在 M4 Pro 上完成[本机复训与安装](docs/results/mac-mlx.md)。下方命令明确选择 INT4 权重，省略环境变量时脚本仍构建原版 `transduce-adapt`。
 
 [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [训练与评测](docs/TRAINING.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
 
@@ -28,7 +28,7 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 先[准备环境](#准备环境)和[本地模型与词表](#在另一台-mac-复用当前模型)。构建通过后才会执行安装。
 
 ```sh
-bash build-cursor.sh --check && bash build/安装小鹤.command
+FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check && bash build/安装小鹤.command
 ```
 
 - **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.3.0 · 乙 · 中英联合模型」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
@@ -37,17 +37,19 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 
 ### 独立试打
 
-**INT4 实验版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
+**INT4 试打版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
 
 常规构建还生成 `build/小鹤前文试打.app`，使用相同的原生引擎和模型资源。使用 ABC 输入源时打开这个窗口即可试打。
 
 ## 选词与按键
 
-**整句和半码**　前文和本次已经选好的字共同构成输入条件，最多读 32 个字符。整串键与未上屏的文字历史共同决定接下来输出汉字还是复制字母。汉字通常消耗两键，末字允许只打首键。超过 48 键的输入按输出边界分段，保留后续按键重叠区。
+**整句和半码**　前文和本次已经选好的字共同构成输入条件，最多读 32 个字符，遇到空格或标点停下。整串键与未上屏的文字历史共同决定接下来输出汉字还是复制字母。汉字通常消耗两键，末字允许只打首键。超过 48 键的输入按输出边界分段，保留后续按键重叠区。
 
-**先选确定的部分**　空格确认高亮项。首选是完整转换，候选窗还提供按完整路径一致性选取的前缀和首字。选择前缀时只消耗对应的键。呈现顺序与完整候选前三可能不同。
+**零声母**　支持 `ai/ad`、`an/aj`、`ao/ac`、`ei/ew`、`en/ef` 和 `ou/oz`。个人中文词共享读音，回车保留输入的原始字母。
 
-**词表**　英文拼写表提供覆盖每个键的最长匹配、相对位置、长度、对数词频和首尾标记。当前整串命中英文词、中文首选时，英文紧随其后。汉字按双拼读音表选择，表外生僻字仍可以从展开列表查找。公共中文整词、成语诗文加分暂未接入。个人词仍由本机维护。
+**先选确定的部分**　空格确认高亮项。首选是完整转换，候选窗还提供按完整路径一致性选取的前缀和首字。选择前缀时只消耗对应的键。首行放不下第二个长句时，会优先在余下空间显示能放下的前缀和单字，长句仍可翻行选择。呈现顺序与完整候选前三可能不同。
+
+**词表**　英文拼写表提供覆盖每个键的最长匹配、相对位置、长度、对数词频和首尾标记。当前整串命中英文词、中文首选时，英文紧随其后。汉字按双拼读音表选择，表外生僻字仍可以从展开列表查找。本机 INT4 版在逐字解码时同时使用公共中文词条和个人词，未使用甲版独立的成语诗文加分。
 
 **展开逐字选**　自绘候选窗按词的实际宽度逐行排版，每行最多 9 项，同时最多显示 5 行。选字或选前缀后还有按键待转换，窗口保持展开，高亮回到新列表的第一项。
 
@@ -93,7 +95,7 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 
 ## 模型与训练
 
-当前模型在 Linux / WSL 的 PyTorch CUDA 环境训练，见[联合模型结果与复现](docs/results/transduce.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。旧版 MLX 训练与离线对照见[训练与评测](docs/TRAINING.md)。
+本机权重使用 Apple Silicon 和 MLX 训练。跨机版本使用 Linux / WSL 和 PyTorch CUDA，详见[两套训练流程](docs/RETRAIN.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。旧版 MLX 训练与离线对照见[训练与评测](docs/TRAINING.md)。
 
 ### 准备环境
 
@@ -111,7 +113,8 @@ python -m pip install -r requirements.txt
 
 | 用途 | 相对于 `flytype/` 的文件 |
 |---|---|
-| 模型 | `private/key-actions/transduce-adapt/model.safetensors` |
+| 模型 | `private/key-actions/transduce-phrases-lccc-qat/model.safetensors` |
+| 公共中文词条 | `private/key-actions/joint-lexicon/public.tsv` |
 | 动作表及词表 | `private/key-actions/table.json`、`private/key-actions/hints.json` |
 | 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/jieba/jieba-LICENSE` |
 

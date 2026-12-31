@@ -70,8 +70,12 @@ import Foundation
       }
       return
     }
-    let readings = try JSONDecoder().decode(
+    var readings = try JSONDecoder().decode(
       [String: String].self, from: Data(contentsOf: root.appendingPathComponent("readings.json")))
+    for (alias, code) in Xiaohe.aliases {
+      guard let expected = readings[code] else { smokeFailure("missing zero initial " + code) }
+      readings[alias] = expected
+    }
     var pairs = 0
     for (key, chars) in readings {
       engine.clear()
@@ -83,9 +87,16 @@ import Foundation
         _ = engine.handle("=")
       }
       smokeCheck(actual.isSuperset(of: Set(chars.map(String.init))), "missing character " + key)
+      smokeCheck(engine.handle("return").text == key, "literal keys changed")
       pairs += chars.count
     }
     print("PASS  codes", readings.count, "pairs", pairs)
+    let memory = PersonalLexicon(folder: nil)
+    memory.learn("解耦", keys: "jpoz")
+    smokeCheck(memory.bonuses("jpou")["解耦"] != nil && memory.bonuses("jpo")["解耦"] != nil)
+    _ = memory.learnWord("oz")
+    smokeCheck(memory.word("oz") == "oz" && memory.word("ou") == nil)
+    print("PASS  zero initials, literal keys and shared personal terms")
     if !CommandLine.arguments.contains("--parity") {
       checkFixedContext(engine)
       checkOrder(engine)
@@ -154,7 +165,16 @@ import Foundation
   }
 
   static func checkOrder(_ e: CursorEngine) {
-    // Longest first. Once single characters start, nothing longer may follow.
+    // Only long alternatives that overflow the first row move behind single characters.
+    let long = String(repeating: "今天", count: 9)
+    let first = Entry(text: long, engineIndex: 36)
+    let next = Entry(text: "今添" + String(long.dropFirst(2)), engineIndex: 36)
+    let prefix = Entry(text: "今天", engineIndex: 4)
+    let singles = ["今", "进", "近", "金"].map { Entry(text: $0, engineIndex: 2) }
+    let original = [first, next, prefix] + singles
+    let adjusted = CursorEngine.fitLeading(original, keyCount: 36)
+    smokeCheck(adjusted == [first, prefix] + singles.prefix(3) + [next, singles[3]])
+    // Short alternatives keep their existing order.
     for (left, keys) in [("", "uixn"), ("", "nihcma"), ("今天", "wom"), ("这种东西", "djfjuejidcle")] {
       e.clear()
       e.setCaretPrefix(left)
@@ -212,6 +232,10 @@ import Foundation
       return e.frame.items
     }
     let expected = compose("今天", "wom", "")
+    for separator in [" ", "，", "。", "  "] {
+      smokeCheck(compose("前一句" + separator + "今天", "wom", "") == expected)
+      smokeCheck(compose("前一句" + separator, "wom", "") == compose("", "wom", ""))
+    }
     smokeCheck(compose("", "jbtmwom", "今天") == expected)
     smokeCheck(compose("今", "tmwom", "天") == expected)
     e.clear()
@@ -238,10 +262,14 @@ import Foundation
       enter(keys)
       let after = row(keys)
       print("word", keys, after.prefix(5))
-      smokeCheck(after[1] == keys && after.first == before.first, "word took over Chinese")
+      // Learning preserves the model's winner, including an existing English first choice.
+      let slot = before.first == keys ? 0 : 1
+      smokeCheck(after.first == before.first && after.indices.contains(slot) && after[slot] == keys,
+                 "learning changed the winner or displaced the literal")
+      smokeCheck(after.filter { $0 == keys }.count == 1)
       smokeCheck(before.filter { $0 != keys }.starts(with: after.filter { $0 != keys }))
       smokeCheck(store.bonuses(keys).isEmpty, "word reached the decoder")
-      smokeCheck(e.select(1).text == keys)
+      smokeCheck(e.select(slot).text == keys)
       type("", "")
     }
     // After a chosen part, only the remaining letters are the word.

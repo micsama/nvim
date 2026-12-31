@@ -1,5 +1,20 @@
 import Foundation
 
+enum Xiaohe {
+  static let aliases = ["ad": "ai", "aj": "an", "ac": "ao", "ew": "ei", "ef": "en", "oz": "ou"]
+
+  /// The caller supplies a possible Chinese span. Literal output uses the original keys.
+  static func hanKeys(_ raw: String) -> String {
+    var bytes = Array(raw.utf8)
+    for i in stride(from: 0, to: bytes.count - 1, by: 2) {
+      guard bytes[i] == UInt8(ascii: "a") || bytes[i] == UInt8(ascii: "e") || bytes[i] == UInt8(ascii: "o") else { continue }
+      let code = String(decoding: bytes[i...i+1], as: UTF8.self)
+      if let final = aliases[code]?.utf8.last { bytes[i+1] = final }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+}
+
 /// Each candidate consumes its own span of the pending keys.
 final class CursorEngine: ConversionEngine {
   private var model: CursorModel
@@ -124,7 +139,7 @@ final class CursorEngine: ConversionEngine {
     let complete = prediction.sentences
     var pool = prediction.leading
     if pool.isEmpty { pool = Array(complete.prefix(3)) }
-    let code = String(keys.prefix(2))
+    let code = Xiaohe.hanKeys(String(keys.prefix(2)))
     var seen = Set(pool.map(\.text))
     for entry in prediction.first where seen.insert(entry.text).inserted { pool.append(entry) }
     if let chars = model.readings[code] {
@@ -160,8 +175,32 @@ final class CursorEngine: ConversionEngine {
     if whole, let icon = NerdSymbols.match(keys) {
       pool.insert(icon, at: pool.count > 1 && pool[1].isWord ? 2 : 1)
     }
-    return pool
+    return Self.fitLeading(pool, keyCount: pending.count)
   }
+
+  // Let a shorter prefix and the first few characters use space that a
+  // second long sentence would leave empty. Keep every option selectable.
+  static func fitLeading(_ pool: [Entry], keyCount: Int) -> [Entry] {
+    guard let best = pool.first, best.engineIndex == keyCount, best.text.count > 2,
+      best.text.allSatisfy({ $0.isIdeograph }),
+      let split = pool.firstIndex(where: { $0.engineIndex == 2 && $0.text.count == 1 }),
+      split > 1 else { return pool }
+    var spare = Frame.rowWidth - Frame.cellWidth(best)
+    var leading = [best], overflow = [Entry]()
+    for entry in pool[1..<split] {
+      let width = Frame.cellWidth(entry)
+      if width <= spare {
+        leading.append(entry)
+        spare -= width
+      } else {
+        overflow.append(entry)
+      }
+    }
+    guard !overflow.isEmpty else { return pool }
+    let end = min(split + 3, pool.count)
+    return leading + pool[split..<end] + overflow + pool[end...]
+  }
+
   private func choose(_ entry: Entry, rank: Int, action: String) -> Effect {
     #if MIXED
     if entry.engineIndex == pending.count {
