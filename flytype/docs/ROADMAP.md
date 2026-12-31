@@ -65,6 +65,24 @@
 
 数据扩充本身容易做：按键盘布局给每个键列出相邻键，按真实打错概率替换即可。真正要把控的是误纠率，所以第一步先做非法码，收益明确，风险几乎为零。
 
+## 英文专有名词的大小写
+
+目标是和系统自带输入法一致：`github` → GitHub，`macos` → macOS，`macbookpro` → MacBook Pro。
+
+**和中英判断分开做。** 是不是英文，现在由模型的英文分支决定，`github`、`macos`、`macbookpro` 已经首选英文（小写）。大小写只在英文候选确定之后改写显示，不进模型，不影响中文。按长度或「能不能拼成双拼」来判断不合适：iOS、API、JSON 都很短，`macos` 也能拼出「摩cos」。
+
+**表从语料里统计，再人工补一小份。**
+
+1. 对英文词表（3,106 个）里的每个词，统计语料里各种写法的次数，取「非全小写写法」里最多的一种。多数人都会打小写（github 288 次、GitHub 111 次），所以不能按多数投票。
+2. 跳过三类：样本少于 5 次；改写比例低于 30%；小写形式本身是普通英文单词（系统自带的 `/usr/share/dict/words`），避免 web、promise、token 被改成大写。
+3. 试算结果：689 个词会改写。GitHub、macOS、MacBook、iPhone、iPad、iCloud、JSON、API、iOS、JavaScript、ChatGPT、PostgreSQL、Linux、Claude 都对。
+4. 统计不对的用一份人工表覆盖，预计几十条：
+   - 和普通单词同形：Python、Docker、Git、Mac；
+   - 官方写法带空格或符号：MacBook Pro、VS Code、Node.js、iPhone 7；
+   - 统计出的写法不规范：APP → App、DDOS → DDoS、HIDPI → HiDPI。
+
+**引擎侧。** 导出时把这张表写进 `joint.json`，英文候选上屏前查表替换。用户自己按 Shift 打了大写的，保留原样。上屏后马上改回小写的，记进个人词库，下次不再改写这个词。
+
 ## 版本与记录
 
 每次发版在[版本简史](VERSIONS.md)加一行，写明数据、模型架构、代码和结果的核心变化，并用 Git 标签标记（如 `flytype/v0.3.0-mlx`）。讨论时用版本名，不说「旧版、新版」。
