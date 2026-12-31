@@ -25,6 +25,12 @@ def held_switch_keys():
     return held
 
 
+def personal_probes():
+    # Exclude the word anywhere in the visible Chinese, including across the caret.
+    rows = map(json.loads, (OUT/"lex-probe.jsonl").open())
+    return re.compile("|".join(r[4] for r in rows if r[0] == "han"))
+
+
 def word_breaker(path):
     """Highest-probability segmentation using the local jieba unigram counts."""
     with path.open() as f:
@@ -73,6 +79,7 @@ def prepare():
     rng = random.Random(122)
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     held = held_switch_keys()
+    reserved = personal_probes()
     segment = word_breaker(DATA / "sources/jieba/jieba-dict.txt")
     seen, buckets, stats = set(), {}, Counter()
     with (DEST / "sources.jsonl").open("w") as manifest:
@@ -85,7 +92,9 @@ def prepare():
             raw = keys[offset:stop-int(half)].lower()
             left = text[max(0, start-12):start].lower()
             target = text[start:end].lower()
-            if not raw or raw in held or (left, raw, target) in seen or len(left)+len(raw)>64:
+            if not raw or raw in held or reserved.search(left+target):
+                return
+            if (left, raw, target) in seen or len(left)+len(raw)>64:
                 return
             try:
                 add(buckets, "switch", abc, left, raw, target)

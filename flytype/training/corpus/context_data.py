@@ -65,7 +65,7 @@ def engineering():
 
 def prepare(base, samples):
     held = held_switch_keys()
-    for path in (OUT/"runs/x2/words.jsonl", OUT.parent/"everyday/daily.jsonl"):
+    for path in (OUT/"runs/w2/words.jsonl", OUT.parent/"everyday/daily.jsonl"):
         for row in map(json.loads, path.open()):
             held.update((row["keys"], row["keys"][:-1]))
     buckets = {}

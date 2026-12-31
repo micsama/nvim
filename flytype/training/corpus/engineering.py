@@ -51,7 +51,7 @@ def prepare():
         course_text.get(f"https://codeload.github.com/{repo}/tar.gz/{rev}", BASE/(repo.split("/")[1]+".tar.gz"))
     held = {r["targets"][0] for split in ("dev", "test")
             for r in map(json.loads, (OUT.parent/f"domains-v1/{split}.jsonl").open())}
-    for path in (OUT.parent/"everyday/daily.jsonl", OUT/"runs/x2/words.jsonl"):
+    for path in (OUT.parent/"everyday/daily.jsonl", OUT/"runs/w2/words.jsonl"):
         held.update(r["left"]+r["targets"][0] for r in map(json.loads, path.open()))
     data.initialize(held)
     counts, sizes = Counter(), Counter()

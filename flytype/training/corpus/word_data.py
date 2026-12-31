@@ -7,11 +7,12 @@ import re
 
 import numpy as np
 
-from training.corpus.key_switch_data import DATA, DEST, held_switch_keys
+from training.corpus.key_switch_data import DATA, DEST, held_switch_keys, personal_probes
 from training.corpus.prepare import convert
 from training.model.key_actions import Alphabet, OUT, RUN, add
 
-BASE = OUT / "runs/round-0.4/switch-data"
+# Freeze the original vocabulary exclusion even if the training mix changes.
+REFERENCE = OUT / "runs/round-0.4/switch-data"
 
 
 def dictionary(abc):
@@ -31,7 +32,7 @@ def previous_words(abc):
     # Hold out whole targets. Excluding every homophone would eliminate short words.
     table = abc.legal()
     for path in [*OUT.glob("train-*.npy"), *OUT.glob("extra-*.npy"),
-                 OUT/"direct-data/rows.npz", BASE/"rows.npz"]:
+                 OUT/"direct-data/rows.npz", REFERENCE/"rows.npz"]:
         parts = np.load(path, mmap_mode="r")
         for rows in (parts.values() if path.suffix == ".npz" else [parts]):
             valid = (rows[:, 4, 1] > 0) & (rows[:, 4, 8] < 0) & (rows[:, 4] != 0).all(1)
@@ -46,6 +47,7 @@ def prepare():
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     items = list(dictionary(abc))
     held = held_switch_keys()
+    reserved = personal_probes()
     used = set(previous_words(abc))
     mid = [(word, k) for word, k, n in items if 20 <= n < 200 and word not in used and k not in held]
     rng.shuffle(mid)
@@ -81,11 +83,13 @@ def prepare():
         for _, word, k in sorted(pool)[:55000]:
             left = rng.choice(prefixes) if rng.random() < .25 else ""
             raw = k[:-1] if k[:-1] not in held and rng.random() < .35 else k
+            if reserved.search(left+word):
+                continue
             add(buckets, "switch", abc, left, raw, word)
             counts.update(total=1, half=int(raw != k), context=bool(left), ambiguous=collisions[k] > 1)
             print(left, raw, word, sep="\t", file=out)
-    with np.load(BASE / "rows.npz") as base:
-        arrays = dict(base)
+    with np.load(OUT/"runs/clean-switch/switch-data/rows.npz") as parts:
+        arrays = dict(parts)
     for (_, width), rows in buckets.items():
         arrays[str(width)] = np.concatenate([arrays[str(width)], np.stack(rows)])
     np.savez_compressed(DEST/"rows.npz", **arrays)
