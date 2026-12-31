@@ -10,7 +10,7 @@
 
 ## 低频词和技术片段转按键
 
-[context_data.py](../training/corpus/context_data.py) 在独立的 `FLYTYPE_RUN` 内追加训练窗口，沿用按键、词段和文章留出规则。先备好 domains-v1 和 everyday。整词留出名单以 round-0.4 的 558,229 条原始窗口为准，独立纠错模型也从这里取原键并再做查重。换用清理后的窗口会改变三个可选词，进而改变随机抽取的整份名单。缺少原始窗口时可在 `flytype/` 执行 `git show 1c1a63c:flytype/training/corpus/key_switch_data.py | FLYTYPE_RUN=round-0.4 python -` 重建。W 系列联合训练均使用清理后的窗口，各组短语阶段会自动生成自己的提示缓存。
+[context_data.py](../training/corpus/context_data.py) 在独立的 `FLYTYPE_RUN` 内追加训练窗口，沿用按键、词段和文章留出规则。先备好 domains-v1 和 everyday。整词留出名单以 round-0.4 的 558,229 条原始窗口为准，独立纠错模型也从这里取原键并再做查重。换用清理后的窗口会改变三个可选词，进而改变随机抽取的整份名单。缺少原始窗口时按[复训说明](RETRAIN.md#准备输入)重建。W 系列联合训练均使用清理后的窗口，各组短语阶段会自动生成自己的提示缓存。
 
 ```sh
 FLYTYPE_RUN=clean-switch python -m training.corpus.key_switch_data

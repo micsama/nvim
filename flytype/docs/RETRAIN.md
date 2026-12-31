@@ -18,8 +18,7 @@ W2 的训练入口为 [train_w2.py](../training/model/train_w2.py)，使用已�
 python -m training.corpus.domain_data freeze
 python -m training.corpus.domain_data mix
 python -m training.corpus.everyday
-git show 4bd3804:flytype/training/corpus/key_switch_data.py > private/w2-reference.py
-PYTHONPATH=. FLYTYPE_RUN=round-0.4 python private/w2-reference.py
+git show 4bd3804:flytype/training/corpus/key_switch_data.py | FLYTYPE_RUN=round-0.4 python -
 FLYTYPE_RUN=clean-switch python -m training.corpus.key_switch_data
 FLYTYPE_RUN=w2 python -m training.corpus.word_data
 ```
@@ -55,7 +54,7 @@ xcrun swiftc -O -import-objc-header ime/engine/Decode.h -framework Accelerate \
 bash scripts/profile.sh "$d"
 ```
 
-词典对照只在临时目录扩充英文提示，使用 macOS 自带词典。计时请等其他批量回放跑完后再开始。分项与样本范围见 [W2 复训记录](results/w2-cuda.md)。
+词典对照只在临时目录扩充英文提示，使用 macOS 自带词典。各项模型文件均沿用指定资源目录的内容，包括可选的纠错权重。计时请等其他批量回放跑完后再开始。分项与样本范围见 [W2 复训记录](results/w2-cuda.md)。
 
 另可单独在训练机用 `python -m debug.cuda_batch keys` 或 `python -m debug.cuda_batch history` 测批量。使用相同数量、相同宽度的真实窗口，计入传输、前向、反向、梯度裁剪和 AdamW 更新，不写入检查点。
 
