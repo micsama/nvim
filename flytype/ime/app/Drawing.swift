@@ -37,6 +37,11 @@ struct Skin: Equatable {
     var dark: Bool { isDark(bg) }
     // Numbers and arrows sit directly on glass, where plain muted text washes out.
     var faint: Int { mix(muted,text,0.7) }
+    // White, gray and black themes have no hue worth spreading.
+    var neutral: Bool {
+        let c = [16,8,0].map { (selection>>$0)&255 }
+        return (c.max() ?? 0)-(c.min() ?? 0) < 24
+    }
     // Shade away from the label color, so the gradient never lowers its contrast.
     var shade: Int { isDark(active) ? mix(selection,0xFFFFFF,0.22) : mix(selection,0x000000,0.14) }
     static let examples = [

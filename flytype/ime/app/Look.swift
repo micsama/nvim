@@ -11,15 +11,26 @@ struct Look: Codable, Equatable {
   var charm = ""
 
   var saturation: Double { 0.5 + depth }
-  var tint: Double { 0.32 * depth }
-  static let edge: Float = 0.42  // A faint soft edge on the text.
+  /// The theme color at its strongest point. Dark windows take less, or light text loses contrast.
+  /// Gray would only make white and black look dirty.
+  func tint(_ skin: Skin) -> Double { 0.32 * depth * (skin.neutral ? 0.25 : skin.dark ? 0.6 : 1) }
+  /// A soft edge around the text, only on glass, where anything may show through.
+  /// Other surfaces have a known color, so the text color alone keeps them readable.
+  func halo(_ surface: Material) -> Double {
+    switch surface {
+    case .glass: return 0.45 + clear * 0.25
+    case .soft: return 0.35 + clear * 0.2
+    case .frosted, .solid: return 0
+    }
+  }
   /// How opaque the coat of the window color is on this surface.
-  func coat(_ surface: Material, dark: Bool) -> Double {
+  func coat(_ surface: Material) -> Double {
     let more = 0.5 - clear
     switch surface {
     case .glass: return 0.33 + more * 0.6
-    case .soft: return (dark ? 0.55 : 0.65) + more * 0.6
-    case .frosted: return 0.55 + more * 0.8
+    // The system already puts its own base under these two, so a light coat is enough.
+    case .soft: return 0.3 + more * 0.6
+    case .frosted: return 0.2 + more * 0.4
     case .solid: return 1
     }
   }
@@ -77,10 +88,10 @@ extension Look {
   }
 }
 
-/// Color, gradient and grain between the surface and the text.
+/// A breath of the theme color and fine noise, between the surface and the text.
 final class Wash: NSView {
   private let color = CAGradientLayer()
-  private let grain = CALayer()
+  private let noise = CALayer()
   init(radius: CGFloat) {
     super.init(frame: .zero)
     wantsLayer = true
@@ -88,10 +99,12 @@ final class Wash: NSView {
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
     layer?.addSublayer(color)
-    layer?.addSublayer(grain)
-    grain.contentsGravity = .topLeft
-    grain.magnificationFilter = .nearest
-    grain.masksToBounds = true
+    layer?.addSublayer(noise)
+    color.startPoint = CGPoint(x: 0, y: 0.5)
+    color.endPoint = CGPoint(x: 1, y: 0.5)
+    noise.contentsGravity = .topLeft
+    noise.magnificationFilter = .nearest
+    noise.masksToBounds = true
   }
   required init?(coder: NSCoder) { nil }
   override func layout() {
@@ -99,32 +112,27 @@ final class Wash: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     color.frame = bounds
-    grain.frame = bounds
+    noise.frame = bounds
     CATransaction.commit()
   }
   func apply(_ look: Look, _ skin: Skin) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    // Glass takes its color from its own tint. Paint on top would hide how its edge bends light.
-    color.isHidden = look.material.effective.isGlass
-    let far = Self.turn(skin.selection, by: 35)
+    // Fades out along the row and stays light, so it hides neither the text nor the edge of the glass.
+    let tint = look.tint(skin)
     color.colors = [
-      vivid(skin.selection, look.tint), vivid(far, look.tint * 0.75),
+      vivid(skin.selection, tint), vivid(Self.turn(skin.selection, by: 35), tint * 0.4),
     ]
-    let r = 20 * Double.pi / 180
-    let d = CGPoint(x: cos(r) / 2, y: sin(r) / 2)
-    color.startPoint = CGPoint(x: 0.5 - d.x, y: 0.5 - d.y)
-    color.endPoint = CGPoint(x: 0.5 + d.x, y: 0.5 + d.y)
     let grainy = look.grain > 0 && Material.allowed
-    grain.isHidden = !grainy
-    if grainy, grain.contents == nil {
-      grain.contents = Self.noise
-      grain.contentsScale = 2
+    noise.isHidden = !grainy
+    if grainy, noise.contents == nil {
+      noise.contents = Self.noise
+      noise.contentsScale = 2
     }
-    grain.opacity = Float(look.grain * 0.2)
+    noise.opacity = Float(look.grain * 0.2)
     CATransaction.commit()
   }
-  static func turn(_ value: Int, by degrees: Double) -> Int {
+  private static func turn(_ value: Int, by degrees: Double) -> Int {
     guard let c = paint(value).usingColorSpace(.sRGB) else { return value }
     return hex(
       NSColor(

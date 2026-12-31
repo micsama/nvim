@@ -104,16 +104,15 @@ private final class StripView: NSView {
     redraw()
   }
   // The window server blurs the text's own shape, so this costs no drawing time per key.
-  // Kept tight and faint: a soft edge, not a visible glow. The base coat in Wash does the rest.
+  // In the window color, so it only shows where the background differs.
   func glowText(_ look: Look) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    let on = look.material.effective != .solid
     plain.layer?.masksToBounds = false
     plain.layer?.shadowOffset = .zero
-    plain.layer?.shadowRadius = 1
+    plain.layer?.shadowRadius = 2
     plain.layer?.shadowColor = rgb(skin.bg)
-    plain.layer?.shadowOpacity = on ? Look.edge : 0
+    plain.layer?.shadowOpacity = Float(look.halo(look.material.effective))
     CATransaction.commit()
   }
   private func redraw() {
@@ -344,7 +343,7 @@ private final class Backdrop: NSView {
     sheet.wantsLayer = true
     sheet.layer?.cornerRadius = Shape.window
     sheet.layer?.cornerCurve = .continuous
-    sheet.layer?.borderWidth = 0.8
+    sheet.layer?.borderWidth = 0.5
   }
   required init?(coder: NSCoder) { nil }
   private static let mask: NSImage = {
@@ -409,16 +408,18 @@ private final class Backdrop: NSView {
     }
     self.material = material
     self.skin = skin
+    let coat = paint(skin.bg, look.coat(material))
     #if compiler(>=6.2)
     if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
-      glass.tintColor = paint(
-        mix(skin.bg, skin.selection, look.tint), look.coat(material, dark: skin.dark))
+      glass.tintColor = coat
     }
     #endif
     wash.apply(look, skin)
     holder.glow(look)
-    sheet.layer?.backgroundColor = paint(skin.bg, look.coat(material, dark: skin.dark)).cgColor
-    sheet.layer?.borderColor = paint(skin.border, material == .solid ? 1 : 0.7).cgColor
+    sheet.layer?.backgroundColor = coat.cgColor
+    NSAppearance(named: skin.dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+      sheet.layer?.borderColor = NSColor.separatorColor.cgColor
+    }
   }
 }
 
