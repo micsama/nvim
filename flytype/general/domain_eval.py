@@ -1,14 +1,19 @@
 """Replay the domain dev set. Distinguish a pure Han LM probe from native IME results."""
 import argparse
 from collections import Counter, defaultdict
+from itertools import batched
+import gzip
 import json
+import re
 import subprocess
 
 import numpy as np
 
-from general.domain_data import ABC, DEST, benchmark, decode, idioms, sayings
+from general import benchmark
+from general.course_text import BASE
+from general.domain_data import ABC, DEST, decode, idioms, previous, sayings
 from general.key_actions import ROOT, START
-from general.prepare import convert
+from general.prepare import convert, encode
 
 
 def audit():
@@ -16,34 +21,34 @@ def audit():
     docs = set()
     codes = set()
     for split in ("dev", "test"):
-        rows = list(map(json.loads, (DEST/(split+".jsonl")).open()))
-        titles = {r["doc"] for r in rows}
-        texts = {r["targets"][0] for r in rows}
-        keys = {r["keys"] for r in rows}
+        titles, texts, keys = set(), set(), set()
+        with (DEST/(split+".jsonl")).open() as f:
+            for a, b in batched(map(json.loads, f), 2):
+                assert dict(a, keys=a["keys"][:-1]) == b
+                titles.add(a["doc"])
+                texts.add(a["targets"][0])
+                for row in (a, b):
+                    keys.add(row["keys"])
+                    ABC.align(row["left"], row["keys"], row["targets"][0])
         assert not (titles & docs or texts & held or keys & codes)
         docs.update(titles)
         held.update(texts)
         codes.update(keys)
-        for a, b in zip(rows[::2], rows[1::2], strict=True):
-            assert dict(a, keys=a["keys"][:-1]) == b
-            for row in (a, b):
-                ABC.align(row["left"], row["keys"], row["targets"][0])
-        print(split, len(titles), "documents/terms", len(texts), "texts", len(rows), "queries")
+        print(split, len(titles), "documents/terms", len(texts), "texts", len(keys), "distinct keys")
     with (DEST/"documents.tsv").open() as f:
         assert not any(line.split("\t", 2)[1] in docs for line in f)
     with np.load(DEST/"mix.npz") as mix:
-        training = [block for k in mix.files for block in decode(mix[k])]
-    assert not next(benchmark.matches(held, training), None)
+        blocks = (block for k in mix.files for block in decode(mix[k]))
+        assert not next(benchmark.matches(held, blocks), None)
     print("disjoint, full/half pairs aligned")
-    return set("".join(training).splitlines())
 
 
-def recall(training):
+def recall():
     # Deliberately seen phrases measure memorization and never count as held-out.
-    pool = sorted({w for w, _ in idioms()} | set(sayings()))
-    for word in pool:
-        if word not in training:
-            continue
+    with np.load(DEST/"mix.npz") as mix:
+        training = {s for k in mix.files if k.startswith("idiom-")
+                    for block in decode(mix[k]) for s in block.splitlines()}
+    for word in sorted(({w for w, _ in idioms()} | set(sayings())) & training):
         try:
             keys = convert(word)["keys"]
             ABC.align("", keys, word)
@@ -51,6 +56,39 @@ def recall(training):
             continue
         yield dict(group="seen-long" if len(word) > 4 else "seen-short",
                    keys=keys, left="", targets=[word])
+
+
+def proverbs():
+    """Independent CC-CEDICT validation only. Use the dictionary reading for polyphones."""
+    words = {}
+    with gzip.open(BASE/"cedict-full.gz", "rt") as entries:
+        for entry in entries:
+            if entry.startswith("#") or not re.search(r"\b(idiom|proverb|saying)\b", entry, re.I):
+                continue
+            word = entry.split()[1].replace("，", "")
+            if not re.fullmatch("[一-鿿]{5,16}", word):
+                continue
+            sounds = re.findall(r"([a-z:]+)[1-5]", entry.partition("]")[0].lower())
+            try:
+                keys = "".join(encode(s.replace("u:", "v")) for s in sounds)
+                if len(keys) != 2*len(word):
+                    continue
+                ABC.align("", keys, word)
+            except ValueError:
+                continue
+            words[word] = keys
+    excluded = {r["targets"][0] for split in ("dev", "test")
+                for r in map(json.loads, (DEST/(split+".jsonl")).open())}
+    excluded.update(t for t, _ in benchmark.matches(words, previous()))
+    with np.load(DEST/"mix.npz") as mix:
+        blocks = (b for k in mix.files for b in decode(mix[k]))
+        excluded.update(t for t, _ in benchmark.matches(words, blocks))
+    with (DEST/"proverbs.jsonl").open("w") as out:
+        for word in sorted(words.keys() - excluded):
+            for raw in (words[word], words[word][:-1]):
+                print(json.dumps(dict(group="proverb", left="", keys=raw, targets=[word]),
+                                 ensure_ascii=False), file=out)
+    print("CC-CEDICT phrases", len(words), "unseen", len(words.keys() - excluded))
 
 
 def replay(rows, resources):
@@ -119,10 +157,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resources")
     parser.add_argument("--probe", nargs="+")
+    parser.add_argument("--proverbs", action="store_true", help="prepare an independent validation set")
+    parser.add_argument("--phrases", action="store_true", help="replay fixed phrases only, including CC-CEDICT")
     args = parser.parse_args()
-    training = audit()
-    rows = list(map(json.loads, (DEST/"dev.jsonl").open()))
-    if args.resources:
-        replay(rows, args.resources)
-    if args.probe:
-        probe(rows+list(recall(training)), args.probe)
+    if args.proverbs:
+        proverbs()
+    elif args.resources or args.probe:
+        with (DEST/"dev.jsonl").open() as f:
+            rows = [r for r in map(json.loads, f) if not args.phrases or r["group"].startswith(("idiom","saying"))]
+        if args.phrases:
+            with (DEST/"proverbs.jsonl").open() as f:
+                rows.extend(map(json.loads, f))
+        if args.resources:
+            replay(rows, args.resources)
+        if args.probe:
+            probe(rows+list(recall()), args.probe)
+    else:
+        audit()

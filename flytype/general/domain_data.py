@@ -3,7 +3,6 @@ import argparse
 from collections import Counter, defaultdict
 from hashlib import blake2b
 import json
-import random
 import re
 
 import numpy as np
@@ -19,8 +18,9 @@ KNOWN = set(ABC.ids)
 FIXED = {"一石二鸟", "一码归一码", "一键建群", "我睡午觉了"}
 
 
-def partition(doc):
-    return int.from_bytes(blake2b(doc.encode(), digest_size=4).digest(), "big") % 100
+def split_for(doc):
+    bucket = int.from_bytes(blake2b(doc.encode(), digest_size=4).digest(), "big") % 10
+    return "dev" if bucket == 1 else "test" if bucket == 0 else "train"
 
 
 def decode(rows):
@@ -77,44 +77,38 @@ def freeze():
         raise FileExistsError("domains-v1 is frozen. Reuse it with the mix command.")
     data.initialize()
     pools = defaultdict(list)
-    rng = random.Random(206)
+    splits = Counter()
     # Never train on the other paragraphs of an evaluation article or chapter.
     with (DEST/"documents.tsv").open("w") as out:
         for name, doc, body in course_text.documents():
             source = name.removesuffix("-train")
-            group = source if source in ("news", "wiki", "history", "prose", "criticism") else "course"
+            group = source if source in ("news", "wiki") else (
+                "literature" if source in ("history", "prose", "criticism") else "course")
             doc = source+"/"+doc
-            bucket = partition(doc)
-            held = (group in ("news", "wiki", "course") and name != "wiki-train"
-                    and bucket < {"course": 20, "wiki": 2, "news": 12}[group])
-            items = list(clauses(body))
-            if not held:
-                for text in items:
+            split = "train" if name == "wiki-train" else split_for(doc)
+            splits[group, split] += 1
+            for text in clauses(body):
+                if split == "train":
                     print(source, doc, text, sep="\t", file=out)
-                continue
-            rng.shuffle(items)
-            split = "dev" if bucket % 2 else "test"
-            limit = 20 if group == "course" else 1
-            for text in items:
-                if 6 <= len(text) <= 16 and not data.overlaps(text):
+                elif len(text) >= 6 and not data.overlaps(text):
                     pools[split, group].append((doc, "", text))
-                    limit -= 1
-                    if not limit:
-                        break
-    for word, examples in idioms():
-        if word in FIXED or data.overlaps(word):
+    terms = dict.fromkeys(sayings(), ())
+    terms.update(idioms())
+    for word, examples in terms.items():
+        split = split_for(word)
+        splits["term", split] += 1
+        if (split == "train" or word in FIXED or not KNOWN.issuperset(word)
+                or not 4 <= len(word) <= 12 or data.overlaps(word)):
             continue
-        for example in examples:
-            left = example.partition(word)[0]
-            if len(left) >= 2 and KNOWN.issuperset(left) and not data.overlaps(left+word):
-                split = "dev" if partition(word) % 2 else "test"
-                pools[split, "idiom"].append((word, left, word))
+        left = ""
+        for text in examples:
+            prefix = text.partition(word)[0]
+            if len(prefix) >= 2 and KNOWN.issuperset(prefix) and not data.overlaps(prefix+word):
+                left = prefix
                 break
-    long_words = set(sayings()) | {w for w, _ in idioms()}
-    for word in sorted(long_words):
-        if 5 <= len(word) <= 12 and KNOWN.issuperset(word) and not data.overlaps(word):
-            split = "dev" if partition(word) % 2 else "test"
-            pools[split, "saying"].append((word, "", word))
+        group = "saying" if len(word) > 4 else "idiom"
+        pools[split, group].append((word, left, word))
+    print("source split", dict(splits), flush=True)
     print("candidates", {str(k): len(v) for k, v in pools.items()}, flush=True)
     targets = {t for pool in pools.values() for _, _, t in pool}
     seen = {t for t, _ in benchmark.matches(targets, previous())}
@@ -123,9 +117,8 @@ def freeze():
     counts = Counter()
     for split in ("dev", "test"):
         with (DEST/(split+".jsonl")).open("w") as out:
-            for group in ("idiom", "wiki", "news", "course", "saying"):
+            for group in ("idiom", "saying", "course", "literature", "news", "wiki"):
                 pool = pools[split, group]
-                rng.shuffle(pool)
                 for doc, left, text in pool:
                     if text in seen or any(s in left+text for s in FIXED):
                         continue
@@ -138,35 +131,29 @@ def freeze():
                         continue
                     reserved.add(keys[:-1])
                     seen.add(text)
-                    for label, prefix in [(group, left)] + ([("idiom-bare", "")] if group == "idiom" else []):
+                    for label, prefix in [(group, "")] + ([(group+"-context", left)] if left else []):
                         for raw in (keys, keys[:-1]):
                             print(json.dumps(dict(group=label, doc=doc, left=prefix, keys=raw,
                                                   targets=[text]), ensure_ascii=False), file=out)
                     counts[split, group] += 1
-                    if counts[split, group] == (100 if group == "saying" else 500):
-                        break
-                if not counts[split, group]:
-                    raise ValueError((split, group))
     print(counts)
 
 
-# Percentage of non-padding training characters, not rows. Fallback within a
-# domain only, e.g. a small social corpus should never cause more Weibo replay.
-SHARES = {
-    "lccc": 10, "chat": 14, "community": 4,
-    "wiki": 13, "news": 13,
-    "course": 18, "mdn": 10, "v2ex": 8,
-    "literature": 3, "idiom": 7,
-}
-
-
-def sources(rng):
+def sources():
+    from general.books import catalog, passages
+    for word, examples in idioms():
+        if split_for(word) == "train":
+            yield "idiom", "idiom", word
+            for text in examples:
+                yield "idiom", "example", text
+    for word in sayings():
+        if split_for(word) == "train":
+            yield "idiom", "saying", word
     for line in (DEST/"documents.tsv").open():
         name, _, text = line.rstrip().split("\t")
         group = (name if name in ("wiki", "news") else
                  "literature" if name in ("history", "criticism", "prose") else "course")
         yield group, name, text
-    from general.books import catalog, passages
     for book, row in catalog():
         for text in passages(book, row):
             yield "course", book, text
@@ -183,68 +170,63 @@ def sources(rng):
     for line in (DATA/"more.tsv").open():
         if line.startswith("tieba\t"):
             yield "community", "tieba", line.rstrip().split("\t")[2]
-    for word, examples in idioms():
-        yield "idiom", "idiom", word
-        for text in examples:
-            yield "idiom", "example", text
-    for word in sayings():
-        yield "idiom", "saying", word
-    # Uniform draw from each prefiltered LCCC shard and length bucket.
-    for path in sorted(data.DEST.glob("train-*.npy")):
+
+
+def weibo(seed, needed):
+    # Rotate the very large existing training shards. Cover all lengths in proportion.
+    rng = np.random.default_rng(seed)
+    files = sorted(data.DEST.glob("train-*.npy"))
+    total = sum(json.loads(p.read_text())["stats"]["tokens"] for p in data.DEST.glob("train-*.json"))
+    names = {w for w, _, tag in map(str.split, (SRC/"jieba/jieba-dict.txt").open())
+             if tag == "nr" and len(w) == 3}
+    counts = Counter()
+    for path in files:
         rows = np.load(path, mmap_mode="r")
-        for block in decode(rows[rng.choice(len(rows), len(rows)//10, replace=False)]):
+        for block in decode(rows[rng.choice(len(rows), round(len(rows)*needed/total), replace=False)]):
             for text in block.split("\n"):
                 if text:
-                    yield "lccc", "lccc", text
+                    matches = [text[j:j+3] for j in range(len(text)-2) if text[j:j+3] in names]
+                    counts.update(matches)
+                    count = max((counts[m] for m in matches), default=0)
+                    if count <= 5 or rng.random() < (5/count)**.5:
+                        yield "lccc", "lccc", text
 
 
-def mix(size, seed):
-    assert sum(SHARES.values()) == 100
+def mix(seed):
     held = {r["targets"][0] for split in ("dev", "test")
             for r in map(json.loads, (DEST/(split+".jsonl")).open())}
     data.initialize(held)
-    rng = np.random.default_rng(seed)
-    pools = defaultdict(list)
-    for group, source, text in sources(rng):
-        if 3 <= len(text) <= 24 and KNOWN.issuperset(text):
-            pools[group].append((source, text))
-    names = {w for w, _, tag in map(str.split, (SRC/"jieba/jieba-dict.txt").open())
-             if tag == "nr" and len(w) == 3}
-    frequencies = Counter()
     seen = set()
-    counts, details = Counter(), Counter()
-    buckets = defaultdict(list)
-    for group, pct in SHARES.items():
-        pool = pools.pop(group)
-        for i in rng.permutation(len(pool)):
-            source, text = pool[i]
-            if text in seen or data.overlaps(text):
+    counts, chars, details = Counter(), Counter(), Counter()
+    buffers = defaultdict(bytearray)
+
+    def collect(items):
+        for group, source, text in items:
+            if not 3 <= len(text) <= 24 or not KNOWN.issuperset(text) or text in seen or data.overlaps(text):
                 continue
             seen.add(text)
-            if group == "lccc":
-                matches = [text[j:j+3] for j in range(len(text)-2) if text[j:j+3] in names]
-                frequencies.update(matches)
-                count = max((frequencies[m] for m in matches), default=0)
-                if count > 5 and rng.random() > (5/count)**.5:
-                    continue
             width = next(n for n in data.WIDTHS if n >= len(text))
-            buckets[width].append([START]+[ABC.ids[c] for c in text]+[0]*(width-len(text)))
-            counts[group] += len(text)
+            row = (chr(START)+text.translate(data.translate)).encode("utf-16le")
+            buffers[group, width].extend(row.ljust((width+1)*2, b"\0"))
+            counts[group] += 1
+            chars[group] += len(text)
             details[source] += len(text)
-            if counts[group] >= size*pct//100:
-                break
-        print(group, counts[group], "/", size*pct//100, flush=True)
-    print("characters", sum(counts.values()), "by source", dict(details))
-    np.savez(DEST/"mix.npz", **{str(k): np.asarray(v, np.int16) for k, v in sorted(buckets.items())})
+
+    collect(sources())
+    collect(weibo(seed, sum(chars.values())//9))
+    print("windows", sum(counts.values()), dict(counts))
+    print("characters", sum(chars.values()), dict(chars))
+    print("by source", dict(details))
+    np.savez(DEST/"mix.npz", **{f"{group}-{width}": np.frombuffer(buf, "<i2").reshape(-1,width+1)
+                               for (group, width), buf in sorted(buffers.items())})
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["freeze", "mix"])
-    parser.add_argument("--size", type=int, default=2400000)
     parser.add_argument("--seed", type=int, default=206)
     args = parser.parse_args()
     if args.action == "freeze":
         freeze()
     else:
-        mix(args.size, args.seed)
+        mix(args.seed)

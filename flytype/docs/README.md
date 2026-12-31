@@ -35,6 +35,7 @@
 结果数据（json、log）仍在仓库的 `results/` 下，这里只放报告。
 
 **乙 · 联合模型**
+- [domains-v1 分领域续训与容量对照](results/domains-v1.md)
 - [按键与文字历史联合生成](results/transduce.md)：0.3.0 的主报告，查重后 v1 测试
 - [乙的下一轮实验](results/lccc-joint.md)：LCCC 预训练、束宽、局部交叉注意力、原生计时
 - [公共词和个人词参与逐字打分](results/joint-phrases.md)

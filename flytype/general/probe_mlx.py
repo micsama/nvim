@@ -30,6 +30,7 @@ def evaluate_history(name, domains=False):
     weights = m.load(name)["history"]
     print(name, "parameters", sum(w.size for w in weights.values()))
     for group, data in groups.items():
+        data.sort(key=lambda row: len(row[0]))
         count = known = hits = 0
         nll = 0.
         for start in range(0, len(data), 128):
@@ -119,24 +120,33 @@ def mix(large, technical):
     evaluate_history(name)
 
 
-
-def domains(seed, repeat):
-    # Both sizes start after the same two modern epochs. Same examples,
-    # learning rate, optimizer and order. No change to the installed decoder.
+def domains(seed):
+    # Mix domains inside each length bucket. Every row runs once, including wiki.
+    shares = {"chat": 10, "community": 2, "lccc": 10, "wiki": 22, "news": 14,
+              "course": 14, "mdn": 10, "v2ex": 12, "literature": 2, "idiom": 4}
+    groups = list(shares)
+    counts = np.zeros(len(groups))
+    buckets = defaultdict(list)
     with np.load(m.OUT.parent/"domains-v1/mix.npz") as parts:
-        rows = [parts[k] for k in parts.files]
+        for key in parts.files:
+            group, width = key.split("-")
+            i = groups.index(group)
+            values = parts[key]
+            counts[i] += np.count_nonzero(values[:, 1:])
+            buckets[width].append(np.pad(values, ((0, 0), (1, 0)), constant_values=i))
+    rows = [np.concatenate(parts) for parts in buckets.values()]
+    weights = mx.array(list(shares.values())) / mx.array(counts, dtype=mx.float32) * (counts.sum()/100.)
+
+    def loss(params, batch):
+        return m.language_loss(params, batch[:, 1:], weights[batch[:, 0]])
+
     for source, size in (("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")):
-        name = f"domain-lm-{size}-{seed}"
-        if repeat:
-            source, name = name, name+"-x3"
-        else:
-            evaluate_history(source, domains=True)
+        name = f"domains-v1-{size}-{seed}"
         mx.random.seed(seed)
-        m.train(name, m.load(source), rows, m.language_loss, {"history": .00025},
-                tokens=12288, warmup=24, seed=seed+int(repeat), epochs=2 if repeat else 1)
+        m.train(name, m.load(source), rows, loss, {"history": .00025},
+                tokens=12288, warmup=120, seed=seed)
         evaluate_history(name, domains=True)
-    if not repeat:
-        evaluate_history("mac-lm-lccc", domains=True)
+    evaluate_history("mac-lm-lccc", domains=True)
 
 
 def four_layers(weights):
@@ -178,7 +188,7 @@ def shrink(distill):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains", "repeat"))
+    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains"))
     parser.add_argument("--width", type=int, default=384)
     parser.add_argument("--layers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=m.SEED)
@@ -188,8 +198,8 @@ if __name__ == "__main__":
     if args.experiment == "reference":
         for stage in ("mac-lm", "mac-lm-lccc"):
             evaluate_history(stage)
-    elif args.experiment in ("domains", "repeat"):
-        domains(args.seed, args.experiment == "repeat")
+    elif args.experiment == "domains":
+        domains(args.seed)
     elif args.experiment == "lm":
         language(args.width, args.layers, args.seed)
     elif args.experiment in ("mix", "dialogue"):

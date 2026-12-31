@@ -271,13 +271,15 @@ def language_rows(lccc=False):
     return base*2 + extra
 
 
-def language_loss(params, batch):
+def language_loss(params, batch, weights=None):
     p = cast(params["history"])
     hidden = history(p, batch[:, :-1], .1)
     targets = batch[:, 1:]
     scores = linear(p, "out", hidden)
     loss = nn.losses.cross_entropy(scores, targets).astype(mx.float32)
     valid = targets != 0
+    if weights is not None:
+        valid = valid * weights[:, None]
     return (loss*valid).sum() / valid.sum()
 
 
