@@ -10,7 +10,7 @@
 - [ ] 甲的权重：`private/cursor-modern-mean-pairs`、`private/lattice-half`。
 - [ ] `build/.cursor.isNzK5`（0.2.12 时期的最后一份旧 app 备份）、`build/.cursor.eTwN0M`（12-31 一次中断构建留下的暂存，32 MB）。`scripts/build.sh` 现在失败时会自动清理暂存目录，以后不会再堆。
 - [ ] `build/` 里的界面调试残留，约 1.5 MB：`PanelProbe.app` `PanelProbe.swift` `PanelStatus` `PanelStatus.swift` `review.sHr8Dm` `rows.5fd590`。
-- [ ] `private/` 根下未入库的脚本：`context_trial.py`、`probe_overlap.py` 依赖已删除的甲模块，跑不了了；`results_ime.py`、`typed_delta.py`、`window_coverage.py` 还能用，要长期用就挪进 `training/eval/` 入库。日志可以收进 `private/logs/`。
+- [ ] `private/` 根下未入库的脚本：`results_ime.py`、`typed_delta.py`、`window_coverage.py` 还能用，要长期用就挪进 `training/eval/` 入库。日志可以收进 `private/logs/`。
 - [ ] `build/` 下隔壁留的临时脚本（`compare-local.py`、`continue-joint.py`、`verify-mlx.py` 等）已改成新模块路径，有价值的挪进 `training/` 或 `debug/`，其余删掉。
 
 ## 二、代码简化（不是删除）
