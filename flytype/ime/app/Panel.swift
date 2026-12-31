@@ -383,10 +383,11 @@ private final class Backdrop: NSView {
           #if compiler(>=6.4)
           if #available(macOS 27.0, *) { glass.effectIsInteractive = material == .glass }
           #endif
+          let content = NSView(frame: bounds)
+          fill(wash, in: content)
+          fill(holder, in: content)
+          glass.contentView = content
           fill(glass, in: self)
-          fill(wash, in: self)
-          // Text stays above the glass, so fading the glass never fades the text.
-          fill(holder, in: self)
           surface = glass
         }
         #endif
@@ -410,8 +411,8 @@ private final class Backdrop: NSView {
     self.skin = skin
     #if compiler(>=6.2)
     if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
-      glass.tintColor = material == .soft ? paint(skin.bg, look.coat(.soft, dark: skin.dark)) : nil
-      glass.alphaValue = material == .glass ? Look.opacity : 1
+      glass.tintColor = paint(
+        mix(skin.bg, skin.selection, look.tint), look.coat(material, dark: skin.dark))
     }
     #endif
     wash.apply(look, skin)
@@ -500,9 +501,15 @@ final class CandidateSample: NSView {
   }
 }
 
+/// Never takes focus, but is drawn as active: the system blurs glass heavily in inactive windows.
+/// AppKit asks this undocumented getter. If that ever changes, the glass only turns blurry again.
+private final class ActiveLookPanel: NSPanel {
+  @objc func hasKeyAppearance() -> Bool { true }
+}
+
 // A nonactivating panel keeps the text insertion point in the host.
 final class CandidatePanel {
-  private let panel = NSPanel(
+  private let panel = ActiveLookPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: true)
   private let strip = StripView()
@@ -524,7 +531,6 @@ final class CandidatePanel {
       name: NSApplication.didChangeScreenParametersNotification, object: nil)
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
     panel.level = .popUpMenu
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -582,7 +588,7 @@ final class CandidatePanel {
     } completionHandler: { [weak self] in
       guard let self, self.resize == current else { return }
       self.resizing = false
-      self.panel.invalidateShadow()
+      if self.panel.hasShadow { self.panel.invalidateShadow() }
       // The charm rides along with the window, so put it back on its corner.
       if self.shown { self.charm.pin(to: self.goal, above: self.above) }
     }
@@ -603,6 +609,9 @@ final class CandidatePanel {
     }
     strip.skin = skin
     backdrop.apply(material, skin)
+    // Glass has no shadow in macOS. Its edge bends what is behind instead.
+    let shadow = !material.effective.isGlass
+    if panel.hasShadow != shadow { panel.hasShadow = shadow }
     strip.select = select
     strip.turn = turn
     KeyTiming.sample.screen = KeyTiming.ms(finding)

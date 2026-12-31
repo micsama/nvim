@@ -12,7 +12,6 @@ struct Look: Codable, Equatable {
 
   var saturation: Double { 0.5 + depth }
   var tint: Double { 0.32 * depth }
-  static let opacity = 0.7  // Clear glass only.
   static let edge: Float = 0.42  // A faint soft edge on the text.
   /// How opaque the coat of the window color is on this surface.
   func coat(_ surface: Material, dark: Bool) -> Double {
@@ -106,8 +105,8 @@ final class Wash: NSView {
   func apply(_ look: Look, _ skin: Skin) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = look.material.effective == .glass
-      ? paint(skin.bg, look.coat(.glass, dark: skin.dark)).cgColor : nil
+    // Glass takes its color from its own tint. Paint on top would hide how its edge bends light.
+    color.isHidden = look.material.effective.isGlass
     let far = Self.turn(skin.selection, by: 35)
     color.colors = [
       vivid(skin.selection, look.tint), vivid(far, look.tint * 0.75),
