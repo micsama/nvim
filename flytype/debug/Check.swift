@@ -253,7 +253,13 @@ import Foundation
     }
     // Letters that cannot be read as Chinese: the word takes their place.
     smokeCheck(row("github").first == "github")
+    smokeCheck(!CursorEngine.proseHost("com.mitchellh.ghostty") && !CursorEngine.proseHost("com.neovide.neovide"))
+    smokeCheck(row("macbookpro", left: "我用").first == "MacBook Pro")
+    smokeCheck(e.handle("return").text == "macbookpro")
+    smokeCheck(row("macbookpro", left: "我用").first == "macbookpro")
+    store.forget("macbookpro", keys: "macbookpro")
     enter("GitHub")
+    smokeCheck(row("gitHub", left: "我用").first == "gitHub")
     smokeCheck(row("github").first == "GitHub" && row("github").filter { $0.lowercased() == "github" }.count == 1)
     smokeCheck(e.handle("space").text == "GitHub")
     // Letters that also read as Chinese: every Chinese candidate keeps its order.
@@ -387,11 +393,11 @@ import Foundation
       smokeCheck(row.filter { $0 == word }.count == 1, "learned word missing or duplicated")
     }
     type("woysgithubkdfa")
-    smokeCheck(e.handle("space").text == "我用github开发", "mixed output")
+    smokeCheck(e.handle("space").text == "我用GitHub开发", "mixed output")
     type("cuda")
     smokeCheck(e.frame.items.prefix(2).map(\.text) == ["粗大", "cuda"])
     type("cuda", left: "PyTorch启用")
-    smokeCheck(e.handle("space").text == "cuda")
+    smokeCheck(e.handle("space").text == "CUDA")
     type("cuda", left: "这根管子很")
     smokeCheck(e.handle("space").text == "粗大")
     smokeCheck(store.word("cuda") == nil, "default must not teach Latin spellings")

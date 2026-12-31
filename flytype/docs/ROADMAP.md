@@ -67,28 +67,7 @@
 
 ## 英文专有名词的大小写
 
-目标是和系统自带输入法一致：`github` → GitHub，`macos` → macOS，`macbookpro` → MacBook Pro。
-
-**和中英判断分开做。** 是不是英文，现在由模型的英文分支决定，`github`、`macos`、`macbookpro` 已经首选英文（小写）。大小写只在英文候选确定之后改写显示，不进模型，不影响中文。按长度或「能不能拼成双拼」来判断不合适：iOS、API、JSON 都很短，`macos` 也能拼出「摩cos」。
-
-**表从语料里统计，再人工补一小份。**
-
-1. 对英文词表（3,106 个）里的每个词，统计语料里各种写法的次数，取「非全小写写法」里最多的一种。多数人都会打小写（github 288 次、GitHub 111 次），所以不能按多数投票。
-2. 跳过三类：样本少于 5 次；改写比例低于 30%；小写形式本身是普通英文单词（系统自带的 `/usr/share/dict/words`），避免 web、promise、token 被改成大写。
-3. 试算结果：689 个词会改写。GitHub、macOS、MacBook、iPhone、iPad、iCloud、JSON、API、iOS、JavaScript、ChatGPT、PostgreSQL、Linux、Claude 都对。
-4. 统计不对的用一份人工表覆盖，预计几十条：
-   - 和普通单词同形：Python、Docker、Git、Mac；
-   - 官方写法带空格或符号：MacBook Pro、VS Code、Node.js、iPhone 7；
-   - 统计出的写法不规范：APP → App、DDOS → DDoS、HIDPI → HiDPI。
-
-**引擎侧。** 导出时把这张表写进 `joint.json`，英文候选上屏前查表替换。带空格的写法（MacBook Pro）只靠这张表，不让模型学。以下情况一律原样输出：
-
-- 按回车（现在回车就是提交原始按键，`CursorEngine.swift` 的 `return` 分支）；
-- Caps Lock 打开（系统直接处理，不经过组字）；
-- 用户自己按 Shift 打了大写；
-- 前后没有中文：只有英文挨着中文（前文末尾是汉字，或者这次的组字里有汉字）时才改写。命令行里打 `python main.py` 前后都没有中文，不会变成 Python。终端和编辑器（Terminal、iTerm2、Ghostty、Neovide 等）再默认整个关掉，作为第二道保险。
-
-上屏后马上改回小写的，记进个人词库，下次不再改写这个词。
+[round-0.5 X9](results/round-0.5.md#x9--中英混排的英文写法) 已实现候选格式化，未换装。中英文由模型决定。候选确定后，中文旁的英文按写法表显示，回车仍提交原键。个人词库里有明确拼写时优先使用。终端、编辑器、手动大写和纯英文跳过自动格式化。
 
 ## 版本与记录
 

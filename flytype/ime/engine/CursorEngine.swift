@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 enum Xiaohe {
   static let aliases = ["ad": "ai", "aj": "an", "ac": "ao", "ew": "ei", "ef": "en", "oz": "ou"]
@@ -27,6 +27,7 @@ final class CursorEngine: ConversionEngine {
   private var chosen = ""
   private var chosenKeys = ""
   private var pending = ""
+  private var formatNames: Bool?
   private var pool: [Entry] = []
   private(set) var frame = Frame()
 
@@ -51,6 +52,7 @@ final class CursorEngine: ConversionEngine {
     chosen = ""
     chosenKeys = ""
     pending = ""
+    formatNames = nil
     pool = []
     frame = Frame()
   }
@@ -87,20 +89,12 @@ final class CursorEngine: ConversionEngine {
     let complete = prediction.sentences
     var pool = prediction.leading
     if pool.isEmpty { pool = Array(complete.prefix(3)) }
-    let code = Xiaohe.hanKeys(String(keys.prefix(2)))
-    var seen = Set(pool.map(\.text))
-    for entry in prediction.first where seen.insert(entry.text).inserted { pool.append(entry) }
-    if let chars = model.readings[code] {
-      for ch in chars where seen.insert(String(ch)).inserted {
-        pool.append(Entry(text: String(ch), engineIndex: code.count))
-      }
-    }
     if pool.isEmpty || (complete.isEmpty && pending.count > 2) {
       pool.insert(Entry(text: pending, engineIndex: pending.count), at: 0)
     }
     // A known Latin spelling stays within reach when Chinese wins.
     // Keep the learned capitalization and avoid duplicates in either case.
-    let learned = personal?.word(pending)
+    let learned = pending == keys ? personal?.word(pending) : nil
     var spelling = learned
     if spelling == nil && model.knows(keys) { spelling = pending }
     if let word = spelling {
@@ -109,12 +103,59 @@ final class CursorEngine: ConversionEngine {
       pool.insert(Entry(text: word, engineIndex: pending.count, isWord: learned != nil),
                   at: first ? 0 : min(1, pool.count))
     }
+    // Format only the Latin runs already selected by the model. Preserve scores
+    // and the raw key span, including when a display name contains spaces.
+    if pending == keys && !model.names.isEmpty {
+      for i in pool.indices where !pool[i].isWord {
+        let e = pool[i]
+        let text = displayNames(e.text, left: left)
+        if text != e.text { pool[i] = Entry(text: text, engineIndex: e.engineIndex, score: e.score) }
+      }
+    }
+    let code = Xiaohe.hanKeys(String(keys.prefix(2)))
+    var seen = Set(pool.map(\.text))
+    for entry in prediction.first where seen.insert(entry.text).inserted { pool.append(entry) }
+    if let chars = model.readings[code] {
+      for ch in chars where seen.insert(String(ch)).inserted {
+        pool.append(Entry(text: String(ch), engineIndex: code.count))
+      }
+    }
     // Preserve the icon shortcut ahead of generic dictionary completions.
     // A spelling explicitly learned with Return keeps its existing second slot.
     if whole, let icon = NerdSymbols.match(keys) {
       pool.insert(icon, at: pool.count > 1 && pool[1].isWord ? 2 : 1)
     }
     return Self.fitLeading(pool, keyCount: pending.count)
+  }
+
+  static func proseHost(_ id: String) -> Bool {
+    !id.hasPrefix("com.jetbrains.") && ![
+      "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+      "org.alacritty", "net.kovidgoyal.kitty", "com.github.wez.wezterm", "dev.warp.Warp-Stable",
+      "com.neovide.neovide", "com.microsoft.VSCode", "dev.zed.Zed", "com.apple.dt.Xcode",
+      "com.todesktop.230313mzl4w4u92", "com.sublimetext.4",
+    ].contains(id)
+  }
+
+  private func displayNames(_ text: String, left: String) -> String {
+    guard formatNames != false, text.utf8.contains(where: { $0 < 128 }),
+      left.last?.isIdeograph == true || text.contains(where: \.isIdeograph) else { return text }
+    var result = "", rest = text[...]
+    while !rest.isEmpty {
+      if !rest.first!.isASCII {
+        result.append(rest.removeFirst())
+        continue
+      }
+      let word = String(rest.prefix(while: \.isASCII))
+      result += personal?.word(word) ?? model.names[word] ?? word
+      rest = rest.dropFirst(word.count)
+    }
+    if result != text && formatNames == nil {
+      // Command-line replay has no IMK client. Query the front app only once per composition.
+      formatNames = Bundle.main.bundleIdentifier == nil
+        || Self.proseHost(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
+    }
+    return formatNames == true ? result : text
   }
 
   // Let a shorter prefix and the first few characters use space that a

@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 from math import log1p
 import re
+from pathlib import Path
 
 from training.corpus.dataset import ROOT
 from training.model.key_actions import OUT
@@ -11,8 +12,7 @@ LEXICON = OUT / "hints.json"
 DATA = ROOT / "data/corpus"
 
 
-def prepare():
-    from training.corpus.prepare import convert
+def english_counts():
     spellings = defaultdict(Counter)
 
     def collect(text):
@@ -34,8 +34,41 @@ def prepare():
                 seen[k] = full
     for full in seen.values():
         collect(full)
+    return spellings
+
+
+def prepare_names():
+    """Refresh the portable display table on macOS, separately from English hints."""
+    common = set(Path("/usr/share/dict/words").read_text().split())
+    names = {}
+    for key, counts in english_counts().items():
+        n = sum(counts.values())
+        if n < 5 or not key.isalpha() or key in common or counts[key] > .7*n:
+            continue
+        word = max((v for v in counts if v != key), key=counts.get)
+        if len(set(key)) > 1 and counts[word] >= 3:
+            names[key] = word
+    # Exclude noisy spellings and ordinary plurals missed by the system dictionary.
+    for key in "chatgtp chagpt spotfy headers notes attributes cookies symbols prompts online fans wins trending".split():
+        names.pop(key, None)
+    for word in (
+        "Python", "Git", "Docker", "Mac", "Apple", "App", "AirPlay", "Apple Watch",
+        "App Store", "MacBook Air", "MacBook Pro", "Mac mini", "Apple Music", "Apple ID",
+        "Apple TV", "Apple One", "AirPods Pro", "iPhone", "iPad Pro", "Vision Pro",
+        "VS Code", "Node.js", "Next.js", "Three.js", "DDoS", "HiDPI", "Xcode", "CUDA",
+        "Codex", "GitLab", "CodePen", "PyCharm", "PostgreSQL", "Wi-Fi", "WireGuard",
+        "Time Machine", "Spring Boot", "Spring Cloud", "Stack Overflow", "IoT", "PCIe",
+    ):
+        names[re.sub("[^a-z]", "", word.lower())] = word
+    with (ROOT / "data/english-names.tsv").open("w") as out:
+        for key in sorted(names):
+            print(key, names[key], sep="\t", file=out)
+
+
+def prepare():
+    from training.corpus.prepare import convert
     words = {}
-    for key, variants in spellings.items():
+    for key, variants in english_counts().items():
         if sum(variants.values()) < 3:
             continue
         marked = Counter({k: n for k, n in variants.items() if any(c.isupper() for c in k[1:])})

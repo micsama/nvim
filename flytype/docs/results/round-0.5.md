@@ -73,3 +73,19 @@ done
 | round-0.4 乙 | 60.11 / 74.22 | 59.80 | 64.87 | 55.67 |
 
 复跑时在 `x3-text/` 链接 round-0.4 的两份 `domains-v2-*-206` 检查点。用 `FLYTYPE_RUN=x3-text python -m training.eval.probe_mlx everyday` 依次训练两个尺寸。整句日常回放用 `python debug/bench.py --rows private/everyday/daily.jsonl <Resources>`。
+
+## X9 · 中英混排的英文写法
+
+[英文写法表](../../data/english-names.tsv) 共 686 项。统计公开训练样本及按文档去重的 MDN 片段。只收纯字母输入，总次数至少 5 次，非小写比例至少 30%，首选写法至少出现 3 次。跳过系统词典中的普通单词和少量噪声，再补产品名、空格与标点。可在 Mac 上用 `python -c 'from training.model.key_lexicon import prepare_names; prepare_names()'` 重建。日常导出直接读表。
+
+只格式化中文旁已经解出的英文，保留候选分、按键消耗数和排序。用户用回车确认的写法优先。自动格式化跳过手动大写、纯英文、终端和编辑器，Caps Lock 沿用系统事件处理。官方名带数字的输入目前不支持，数字键仍用于选词。
+
+| 核心回放 | 结果 |
+|---|---|
+| 无前文 `github`，前文「我用」+ `github` | github、GitHub |
+| 前文「我用」+ `macbookpro`、`vscode`、`nodejs` | MacBook Pro、VS Code、Node.js |
+| `woysgithubkdfa`，前文「我用」+ `gitHub` | 我用GitHub开发、gitHub |
+| 前文「我用」+ `macbookpro` 按回车，随后再打 | 保留 macbookpro，记住小写 |
+| 重新导出 v0.3.0-mlx 和 round-0.4 乙 | 两组的 joint.bin 分别与改动前逐字节相同 |
+
+`CursorCheck` 在 v0.3.0-mlx 的独立资源目录通过选词、回车、反馈和个人词检查。宿主判断只检查了标识符，未切换系统输入法做跨应用联调。

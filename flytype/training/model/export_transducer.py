@@ -8,7 +8,7 @@ import shutil
 import numpy as np
 from safetensors.numpy import load_file
 
-from training.model.key_actions import Alphabet, OUT, RUN
+from training.model.key_actions import Alphabet, OUT, ROOT, RUN
 from training.model.key_lexicon import Hints
 from training.model.joint_quant import packed
 
@@ -64,7 +64,8 @@ def export(dest, model="transduce-adapt", bits=32):
         shutil.copyfile(PUBLIC, dest / "public.tsv")
     assert not weights
     words = {k: log1p(n)/5 for k, (_, n) in Hints().words.items()}
-    meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, model=model, bits=bits,
+    names = dict(line.split("\t") for line in (ROOT/"data/english-names.tsv").read_text().splitlines())
+    meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, names=names, model=model, bits=bits,
                 layers=layers, width=width, blocks=blocks)
     (dest / "joint.json").write_text(json.dumps(meta, ensure_ascii=False))
 

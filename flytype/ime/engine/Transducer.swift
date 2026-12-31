@@ -6,6 +6,7 @@ final class CursorModel {
   private let phrases: PhraseTable?
   let contextLength = 32
   let readings: [String: String]
+  let names: [String: String]
   private let weights: Data
   private let ids: [Character: Int32]
   private let tokens: [String]
@@ -25,6 +26,7 @@ final class CursorModel {
     let tokens: [String]
     let readings: [String: String]
     let english: [String: Float]
+    let names: [String: String]?
   }
   struct Prediction {
     var sentences: [Entry] = []
@@ -46,6 +48,7 @@ final class CursorModel {
     phrases = checkpoint.hasPrefix("transduce-phrases") ? try PhraseTable(root: root, width: width) : nil
     tokens = cfg.tokens
     english = cfg.english
+    names = cfg.names ?? [:]
     let dict = Dictionary(uniqueKeysWithValues: cfg.tokens.enumerated().dropFirst(3).map {
       (Character($0.element), Int32($0.offset))
     })
