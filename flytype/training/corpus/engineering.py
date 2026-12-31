@@ -1,12 +1,14 @@
 """Chinese CS texts and engineering manuals. Keep Latin names in prose."""
 from collections import Counter, defaultdict
 import json
+import random
 import re
 
 import numpy as np
 
-from training.corpus import causal_data as data, course_text, modern
-from training.corpus.domain_data import KNOWN, split_for
+from training.corpus import benchmark, causal_data as data, course_text, modern
+from training.corpus.domain_data import ABC, KNOWN, decode, previous, split_for
+from training.corpus.prepare import convert
 from training.model.key_actions import OUT, START
 
 BASE = modern.DATA/"engineering"
@@ -74,5 +76,46 @@ def prepare():
                                for (g, w), b in buffers.items()})
 
 
+def validation():
+    # Match the complete text against training, even when it was inside a longer clause.
+    pool = {}
+    for source, doc, body in course_text.chapters(BASE, SOURCES):
+        if split_for(source+"/"+doc) == "dev":
+            for t in clauses(body):
+                if len(t) >= 6:
+                    pool.setdefault(t, source)
+
+    def training():
+        yield from previous()
+        for source in ("domains-v1", "everyday", "engineering"):
+            with np.load(OUT.parent/source/"mix.npz") as parts:
+                for rows in parts.values():
+                    yield from decode(rows)
+
+    known = {t for t, _ in benchmark.matches(set(pool), training())}
+    rng = random.Random(206)
+    choices = [t for t in pool if t not in known]
+    rng.shuffle(choices)
+    counts, seen = Counter(), set()
+    with (DEST/"engineering.jsonl").open("w") as out:
+        for t in choices:
+            group = "mixed" if any(c.isascii() for c in t) else "tech"
+            if counts[group] >= 1500:
+                continue
+            try:
+                raw = convert(t)["keys"]
+                ABC.align("", raw, t)
+            except ValueError:
+                continue
+            if raw in seen:
+                continue
+            seen.add(raw)
+            counts[group] += 1
+            row = dict(group=group, left="", keys=raw, targets=[t], source=pool[t])
+            print(json.dumps(row, ensure_ascii=False), file=out)
+    print("validation", counts)
+
+
 if __name__ == "__main__":
     prepare()
+    validation()

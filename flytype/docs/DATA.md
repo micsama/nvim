@@ -4,7 +4,22 @@
 
 从 [香山处理器设计文档](https://github.com/OpenXiangShan/XiangShan-Design-Doc)、[计算机网络课程笔记](https://github.com/cworld1/cn-learning)、[Pro Git 中文版](https://github.com/progit/progit2-zh/blob/master/LICENSE.asc)、[TiDB 中文文档](https://github.com/pingcap/docs-cn/blob/master/LICENSE)和 [Kubernetes 中文文档](https://github.com/kubernetes/website)取材。包含实际工程手册和课程笔记。各项许可标注、来源和数量见[清单](../data/catalog.tsv)。仅本地实验，原文不随代码分发。
 
-备好 domains-v1、everyday 和 X2 留出词后执行 `python -m training.corpus.engineering`。[脚本](../training/corpus/engineering.py)固定五个来源的提交，按文件分组，只取训练侧，清除代码块、链接和重复片段。保留句子里的英文字母并统一小写，避免把相邻的两个英文单词拼在一起。得到 64,386 段、725,356 个字符，其中 19,432 段中英混写。TiDB 和 Kubernetes 占片段的 84%，不能代表全部程序员用语。
+备好 domains-v1、everyday 和 X2 留出词后执行 `python -m training.corpus.engineering`。[脚本](../training/corpus/engineering.py)固定五个来源的提交，按文件分组，清除代码块、链接和重复片段。保留句子里的英文字母并统一小写，避免把相邻的两个英文单词拼在一起。训练侧得到 64,386 段、725,356 个字符，其中 19,432 段中英混写。TiDB 和 Kubernetes 占片段的 84%，不能代表全部程序员用语。
+
+验证只用其他文档。排除在历史预训练材料、词表和三批新增训练语料中命中的片段，按键去重，固定纯中文和中英混写各 1,500 条。在引擎中回放原键，英文小写，不计候选显示格式。用 `python debug/bench.py --rows private/engineering/engineering.jsonl <Resources>` 复测。
+
+## 低频词和技术片段转按键
+
+[context_data.py](../training/corpus/context_data.py) 在独立的 `FLYTYPE_RUN` 内追加训练窗口，沿用按键、词段和文章留出规则。准备顺序为 domains-v1、everyday、X2 留出词和 engineering。实验目录下只需生成按键数组，训练的短语阶段会生成各自的提示缓存。
+
+```sh
+FLYTYPE_RUN=clean-switch python -m training.corpus.key_switch_data
+FLYTYPE_RUN=d3 python -m training.corpus.context_data tail
+FLYTYPE_RUN=d4 python -m training.corpus.context_data engineering --base d3
+```
+
+- D3 在 domains-v1 和 everyday 训练侧按词切分。每个出现 2～19 次的普通词等概率保留一个真实出处，从原句确定读音。目标取词本身或带上相邻一个词，前文只用同句内容或留空。61,922 组全码和末字半码，共 123,844 条。
+- D4 在 D3 上加 125,555 条工程输入。中文全码、半码各 44,941 条，混输 19,432 条全码，末尾为汉字的另有 16,241 条半码。只省汉字韵母，英文字母不截断。
 
 ## everyday · 日常书面语
 
