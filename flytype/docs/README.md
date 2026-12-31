@@ -1,21 +1,24 @@
 # 小鹤前文 · 文档
 
-[安装与使用](../README.md)
+[安装与使用](../README.md)。系统里暂装甲 0.2.13 过渡版，仓库构建的是乙 0.3.0，乙在本机重训。
+
+## 先看这几份
+1. [乙方案模型架构图](architecture.html)：一张图看懂现在的模型，含逐步示例、束搜索和规模。
+2. [架构评估](ARCHITECTURE.md)：乙算不算端到端、局限在哪。
+3. [下一步架构方向](REDESIGN.md)：容量倒转、滑窗编码器、kNN 个人缓存、MWER 等。
 
 ## 当前工作
 - [下一步与验收](TASKS.md)
-- [改进方案](PLAN.md)
-- [乙方案下一步架构方向](REDESIGN.md)
-- [待清理清单](CLEANUP.md)
+- [改进方案](PLAN.md)：基于甲 0.2.12 的候选展示、长句、词库等方案
+- [待清理清单](CLEANUP.md)：乙训练结束后执行
 
 ## 乙方案（联合模型）
-- [架构评估](ARCHITECTURE.md)、[架构图](architecture.html)
 - [从按键到文字的端到端蓝图](END_TO_END.md)
 - [乙方案如何读词表](LEXICON.md)
 - [跨机复训与 INT4 试打](RETRAIN.md)
 
 ## 训练、评测与排错
-- [训练与评测](TRAINING.md)
+- [训练与评测](TRAINING.md)：主要记录甲（编码器 + CRF）的训练，也包含本机输入回放、固定评测集和中英混打评测的命令
 - [错例排查工具](BADCASE.md)
 
 ## 实验报告（`results/`）
@@ -23,8 +26,8 @@
 结果数据（json、log）仍在仓库的 `results/` 下，这里只放报告。
 
 **乙 · 联合模型**
-- [按键与文字历史联合生成](results/transduce.md)
-- [乙的下一轮实验](results/lccc-joint.md)
+- [按键与文字历史联合生成](results/transduce.md)：0.3.0 的主报告，查重后 v1 测试
+- [乙的下一轮实验](results/lccc-joint.md)：LCCC 预训练、束宽、局部交叉注意力、原生计时
 - [公共词和个人词参与逐字打分](results/joint-phrases.md)
 - [INT4 联合模型](results/int4.md)
 
