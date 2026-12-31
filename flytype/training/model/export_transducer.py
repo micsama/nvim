@@ -18,6 +18,9 @@ def export(dest, model="transduce-adapt", bits=32):
     assert len(abc.tokens) == 7995
     path = RUN / model / "model.safetensors"
     weights = load_file(path if path.exists() else OUT / model / "model.safetensors")
+    layers = sum(k.endswith("norm1.weight") for k in weights if k.startswith("keys."))
+    blocks = sum(k.endswith(".qkv.weight") for k in weights if k.startswith("history."))
+    width = weights["history.embed.weight"].shape[1]
     dest.mkdir(parents=True, exist_ok=True)
     with (dest / "joint.bin").open("wb") as f:
         def tensor(name):
@@ -33,7 +36,7 @@ def export(dest, model="transduce-adapt", bits=32):
         tensor("keys.pos.weight")
         layer("keys.noise")
         tensor("english.weight")
-        for i in range(8):
+        for i in range(layers):
             p = f"keys.layers.{i}."
             layer(p+"norm1")
             layer(p+"self_attn.in_proj", "_")
@@ -44,31 +47,31 @@ def export(dest, model="transduce-adapt", bits=32):
         layer("keys.norm")
         tensor("history.embed.weight")
         tensor("history.position.weight")
-        for i in range(4):
+        for i in range(blocks):
             p = f"history.blocks.{i}."
             for name in ("norm", "qkv", "proj", "ff.0", "ff.1", "ff.3"):
                 layer(p+name)
         for name in ("history.norm", "fuse.0", "fuse.2", "keys.out", "history.out"):
             layer(name)
-        assert f.tell() == {32: 100183004, 8: 26219804, 4: 13762844}[bits]
+        if (layers, width, blocks) == (8, 256, 4):
+            assert f.tell() == {32: 100183004, 8: 26219804, 4: 13762844}[bits]
     if model.startswith("transduce-phrases"):
         from training.model.joint_lexicon import PUBLIC
         with (dest / "phrases.bin").open("wb") as f:
             for prefix in ("query", "score.0", "score.2"):
                 layer("phrases."+prefix)
-            assert f.tell() == 5769 * 4
+            assert f.tell() == ((384+width+1)*8 + 19*32 + 33) * 4
         shutil.copyfile(PUBLIC, dest / "public.tsv")
     assert not weights
     words = {k: log1p(n)/5 for k, (_, n) in Hints().words.items()}
-    meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, model=model, bits=bits)
+    meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, model=model, bits=bits,
+                layers=layers, width=width, blocks=blocks)
     (dest / "joint.json").write_text(json.dumps(meta, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("dest", type=Path)
-    parser.add_argument("--model", choices=["transduce-"+name+suffix for name in ("adapt","phrases")
-                                             for suffix in ("","-lccc")]+["transduce-phrases-lccc-qat"],
-                        default="transduce-adapt")
+    parser.add_argument("--model", default="transduce-adapt")
     parser.add_argument("--bits", type=int, choices=(4,8,32), default=32)
     export(**vars(parser.parse_args()))

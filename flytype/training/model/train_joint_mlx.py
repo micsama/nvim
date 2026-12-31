@@ -20,6 +20,8 @@ SEED = 206
 
 
 def initialize(kind, *, width=H, layers=4):
+    # layers: text blocks for "history", encoder layers for "keys". width: text width,
+    # which also sizes the fuse hidden layer and the phrase query.
     weights = {}
 
     def linear(name, inputs, outputs, zero=False):
@@ -35,7 +37,7 @@ def initialize(kind, *, width=H, layers=4):
         weights["symbols.weight"] = mx.random.normal((VOCAB, K)) * .15
         weights["pos.weight"] = mx.random.normal((97, K)) * .04
         linear("noise", 1, K, zero=True)
-        for i in range(8):
+        for i in range(layers):
             name = f"layers.{i}."
             norm(name+"norm1", K)
             norm(name+"norm2", K)
@@ -61,12 +63,12 @@ def initialize(kind, *, width=H, layers=4):
         norm("norm", width)
         linear("out", width, VOCAB)
     elif kind == "fuse":
-        linear("0", K+H, H)
-        linear("2", H, K+1, zero=True)
+        linear("0", K+width, width)
+        linear("2", width, K+1, zero=True)
     elif kind == "english":
         weights["weight"] = mx.zeros((K, 5))
     elif kind == "phrases":
-        linear("query", K+H, 8)
+        linear("query", K+width, 8)
         linear("score.0", 18, 32)
         linear("score.2", 32, 1, zero=True)
     else:
@@ -234,7 +236,7 @@ def train(stage, params, rows, loss, rates, epochs=1, tokens=6144, warmup=100, s
 
 
 def train_keys():
-    train("mac-keys", {"keys": initialize("keys")}, base_rows(), key_loss,
+    train("mac-keys", {"keys": initialize("keys", layers=8)}, base_rows(), key_loss,
           {"keys": .00065}, tokens=8192, warmup=200)
 
 
@@ -400,7 +402,8 @@ def objective(tables=None, teacher=None):
 def train_joint():
     # FLYTYPE_HISTORY picks the text model the fuse layer is trained against.
     history = os.environ.get("FLYTYPE_HISTORY", "mac-lm-lccc")
-    params = {**load("mac-switch"), **load(history), "fuse": initialize("fuse")}
+    params = {**load("mac-switch"), **load(history)}
+    params["fuse"] = initialize("fuse", width=params["history"]["embed.weight"].shape[1])
     rows = list(paired_rows(ABC, focused_rows()+base_rows()))
     train("mac-joint", params, rows, objective(),
           {"keys": .000095, "history": .00014, "fuse": .001}, tokens=6144)
@@ -413,7 +416,7 @@ def train_phrases():
     params["english"] = initialize("english")
     params = train("transduce-adapt-lccc", params, rows, objective(tables),
                    {"keys": .000016, "history": .000025, "fuse": .0001, "english": .003})
-    params["phrases"] = initialize("phrases")
+    params["phrases"] = initialize("phrases", width=params["history"]["embed.weight"].shape[1])
     train("transduce-phrases-lccc", params, rows, objective(tables),
           {"keys": .000003, "history": .000005, "fuse": .000025, "english": .0001, "phrases": .008})
 

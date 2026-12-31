@@ -4,9 +4,11 @@
 #include "JointWeights.h"
 #include <stdlib.h>
 
-// Order is shared with training/model/export_transducer.py. All dimensions are fixed
-// for the deployed checkpoint. Projection rows remain directly addressable.
-enum { V=7995, K=384, H=256, N=97, B=4, P=33, Nodes=P+2*64*B };
+// Order is shared with training/model/export_transducer.py. The key width is fixed;
+// key layers, text width and text blocks come from joint.json. Projection rows remain
+// directly addressable.
+enum { V=7995, K=384, N=97, B=4, P=33, Nodes=P+2*64*B, MaxH=384, MaxLayers=8,
+       Tmp=P*3*MaxH>N*K ? P*3*MaxH : N*K };
 // Offsets are in 32-bit words. Only the large matrices use block storage.
 typedef struct {
   size_t keyPos, noise, english, encoder, keyBlock, keyNorm;
@@ -14,19 +16,24 @@ typedef struct {
   size_t fuse, delta, keyHead, keyBias, textHead, textBias, size;
 } Layout;
 
-static Layout layout(int bits) {
+static bool valid(int bits, int layers, int H, int blocks) {
+  return (bits==4 || bits==8 || bits==32) && layers>=1 && layers<=MaxLayers &&
+         blocks>=1 && blocks<=MaxLayers && H>=64 && H<=MaxH && H%64==0;
+}
+
+static Layout layout(int bits, int layers, int H, int blocks) {
   Layout t;
   t.keyPos=matrix_words(V*K,bits);
   t.noise=t.keyPos+N*K;
   t.english=t.noise+2*K;
   t.encoder=t.english+K*5;
   t.keyBlock=matrix_words(10*K*K,bits)+12*K;
-  t.keyNorm=t.encoder+8*t.keyBlock;
+  t.keyNorm=t.encoder+layers*t.keyBlock;
   t.symbols=t.keyNorm+2*K;
   t.pos=t.symbols+matrix_words(V*H,bits);
   t.history=t.pos+N*H;
   t.histBlock=matrix_words(10*H*H,bits)+12*H;
-  t.norm=t.history+4*t.histBlock;
+  t.norm=t.history+blocks*t.histBlock;
   t.fuse=t.norm+2*H;
   t.delta=t.fuse+matrix_words((K+H)*H,bits)+H;
   t.keyHead=t.delta+matrix_words(H*(K+1),bits)+K+1;
@@ -37,37 +44,47 @@ static Layout layout(int bits) {
   return t;
 }
 
-typedef struct {
-  int parent, depth;
-  float kv[4][2][H], h[H];
-} Node;
+// Each node's per-block K,V and final state live in the trailing buffer.
+typedef struct { int parent, depth; } Node;
 // History and fusion run repeatedly within one keypress. Expand only their
 // matrices once. The large encoder streams through one reusable scratch block.
-enum { Scratch=3*K*K, Hot=4*10*H*H+(K+H)*H+H*(K+1) };
+enum { Scratch=3*K*K };
 struct JointState {
-  int bits;
+  int bits, layers, H, blocks;
   Layout w;
   Node node[Nodes];
-  float encoded[N][K], tmp[N*K], qkv[3*N*K];
-  const float *hot[18];
+  float encoded[N][K], tmp[Tmp], qkv[3*N*K];
+  float *kv, *h;
+  const float *hot[4*MaxLayers+2];
   size_t used;
   float scratch[];
 };
 
-size_t joint_bytes(int bits) {
-  if (bits!=4 && bits!=8 && bits!=32) return 0;
-  return layout(bits).size*sizeof(float);
+static float *kv(JointState *s, int node, int block, int part) {
+  return s->kv+((size_t)(node*s->blocks+block)*2+part)*s->H;
 }
-JointState *joint_create(int bits) {
-  if (!joint_bytes(bits)) return NULL;
-  size_t extra=bits==32 ? 0 : (Scratch+Hot)*sizeof(float);
-  JointState *s=calloc(1,sizeof(*s)+extra);
-  if (s) { s->bits=bits; s->w=layout(bits); }
+
+size_t joint_bytes(int bits, int layers, int H, int blocks) {
+  if (!valid(bits,layers,H,blocks)) return 0;
+  return layout(bits,layers,H,blocks).size*sizeof(float);
+}
+JointState *joint_create(int bits, int layers, int H, int blocks) {
+  if (!valid(bits,layers,H,blocks)) return NULL;
+  size_t states=(size_t)Nodes*(2*blocks+1)*H;
+  size_t hot=(size_t)blocks*10*H*H+(K+H)*H+H*(K+1);
+  size_t extra=bits==32 ? 0 : Scratch+hot;
+  JointState *s=calloc(1,sizeof(*s)+(extra+states)*sizeof(float));
+  if (!s) return NULL;
+  s->bits=bits; s->layers=layers; s->H=H; s->blocks=blocks;
+  s->w=layout(bits,layers,H,blocks);
+  s->kv=s->scratch+extra;
+  s->h=s->kv+(size_t)Nodes*2*blocks*H;
   return s;
 }
 void joint_destroy(JointState *s) { free(s); }
 void joint_reset(JointState *s) {
   memset(s->node,0,sizeof(s->node));
+  memset(s->kv,0,(size_t)Nodes*(2*s->blocks+1)*s->H*sizeof(float));
 }
 
 static const float *project(JointState *s,const float *p,const float *x,float *y,
@@ -109,7 +126,7 @@ bool joint_encode(JointState *s, const void *data, int n, const int32_t *ids, co
       s->encoded[i][j]=v;
     }
   }
-  for (int l=0;l<8;l++) {
+  for (int l=0;l<s->layers;l++) {
     const float *p=normalize(m+w.encoder+l*w.keyBlock,x,tmp,n,K);
     p=project(s,p,tmp,qkv,n,K,3*K,-1);
     attention(qkv,tmp,n,K,8);
@@ -133,8 +150,9 @@ bool joint_history(JointState *s, const void *data, int start, int count,
   if (count<1 || count>P || start<0 || start>Nodes-count) return false;
   const float *m=data;
   const Layout w=s->w;
+  const int H=s->H, blocks=s->blocks;
   int slots[P], n=0;
-  float x[P*H], *tmp=s->tmp, *qkv=s->qkv;
+  float x[P*MaxH], *tmp=s->tmp, *qkv=s->qkv;
   for (int i=0;i<count;i++) {
     int id=start+i, parent=parents[i], old=reuse[i];
     if (parent < -1 || parent>=id || old>=Nodes || tokens[i]<1 || tokens[i]>=V) return false;
@@ -142,10 +160,11 @@ bool joint_history(JointState *s, const void *data, int start, int count,
     int depth=parent<0 ? 0 : s->node[parent].depth+1;
     if (depth>=N) return false;
     if (old>=0) {
-      *node=s->node[old];
+      memcpy(kv(s,id,0,0),kv(s,old,0,0),2*blocks*H*sizeof(float));
+      memcpy(s->h+id*H,s->h+old*H,H*sizeof(float));
     } else {
       slots[n]=id;
-      float token[H];
+      float token[MaxH];
       vDSP_vadd(row(s,m+w.symbols,tokens[i],H,token),1,m+w.pos+depth*H,1,x+n*H,1,H);
       n++;
     }
@@ -153,26 +172,24 @@ bool joint_history(JointState *s, const void *data, int start, int count,
     node->depth=depth;
   }
   if (!n) return true;
-  for (int l=0;l<4;l++) {
+  for (int l=0;l<blocks;l++) {
     const float *p=normalize(m+w.history+l*w.histBlock,x,tmp,n,H);
     p=project(s,p,tmp,qkv,n,H,3*H,4*l);
     for (int i=0;i<n;i++) {
-      Node *node=s->node+slots[i];
       float *src=qkv+3*i*H;
-      memcpy(node->kv[l],src+H,2*H*sizeof(float));
-      const Node *chain[N];
-      int length=0;
-      for (int k=slots[i];k>=0;k=s->node[k].parent) chain[length++]=s->node+k;
+      memcpy(kv(s,slots[i],l,0),src+H,2*H*sizeof(float));
+      int chain[N], length=0;
+      for (int k=slots[i];k>=0;k=s->node[k].parent) chain[length++]=k;
       for (int a=0;a<H;a+=64) {
         float *dst=tmp+i*H+a, w[N], max=-INFINITY, total=0;
         for (int j=0;j<length;j++) {
-          w[j]=cblas_sdot(64,src+a,1,chain[j]->kv[l][0]+a,1)*0.125f;
+          w[j]=cblas_sdot(64,src+a,1,kv(s,chain[j],l,0)+a,1)*0.125f;
           max=fmaxf(max,w[j]);
         }
         for (int j=0;j<length;j++) total+=(w[j]=expf(w[j]-max));
         memset(dst,0,64*sizeof(float));
         for (int j=0;j<length;j++) {
-          const float *v=chain[j]->kv[l][1]+a;
+          const float *v=kv(s,chain[j],l,1)+a;
           float alpha=w[j]/total;
           for (int k=0;k<64;k++) dst[k]+=alpha*v[k];
         }
@@ -191,7 +208,7 @@ bool joint_history(JointState *s, const void *data, int start, int count,
     vDSP_vadd(x,1,tmp,1,x,1,n*H);
   }
   normalize(m+w.norm,x,tmp,n,H);
-  for (int i=0;i<n;i++) memcpy(s->node[slots[i]].h,tmp+i*H,H*sizeof(float));
+  for (int i=0;i<n;i++) memcpy(s->h+slots[i]*H,tmp+i*H,H*sizeof(float));
   return true;
 }
 
@@ -201,14 +218,15 @@ bool joint_scores(JointState *s, const void *data, int at, int literal,
       start<0 || start>Nodes-count || choices<1 || choices>V) return false;
   const float *m=data;
   const Layout w=s->w;
-  float input[B][K+H], hidden[B*H], delta[B][K+1];
+  const int H=s->H, hot=4*s->blocks;
+  float input[B*(K+MaxH)], hidden[B*MaxH], delta[B][K+1];
   for (int i=0;i<count;i++) {
-    memcpy(input[i],s->encoded[at],K*sizeof(float));
-    memcpy(input[i]+K,s->node[start+i].h,H*sizeof(float));
+    memcpy(input+i*(K+H),s->encoded[at],K*sizeof(float));
+    memcpy(input+i*(K+H)+K,s->h+(start+i)*H,H*sizeof(float));
   }
-  project(s,m+w.fuse,input[0],hidden,count,K+H,H,16);
+  project(s,m+w.fuse,input,hidden,count,K+H,H,hot);
   for (int i=0;i<count*H;i++) hidden[i]/=1+expf(-hidden[i]);
-  project(s,m+w.delta,hidden,delta[0],count,H,K+1,17);
+  project(s,m+w.delta,hidden,delta[0],count,H,K+1,hot+1);
   float gate[B];
   for (int i=0;i<count;i++) {
     vDSP_vadd(s->encoded[at],1,delta[i],1,delta[i],1,K);
@@ -218,10 +236,10 @@ bool joint_scores(JointState *s, const void *data, int at, int literal,
   for (int j=0;j<choices;j++) {
     int k=ids[j], t=j ? k : literal;
     if (k<0 || k>=V) return false;
-    float textRow[H], keyRow[K];
+    float textRow[MaxH], keyRow[K];
     const float *th=row(s,m+w.textHead,t,H,textRow), *kh=row(s,m+w.keyHead,k,K,keyRow);
     for (int i=0;i<count;i++) {
-      float text=m[w.textBias+t]+cblas_sdot(H,s->node[start+i].h,1,th,1);
+      float text=m[w.textBias+t]+cblas_sdot(H,s->h+(start+i)*H,1,th,1);
       out[i*choices+j]=m[w.keyBias+k]+cblas_sdot(K,delta[i],1,kh,1)+gate[i]*text;
     }
   }
@@ -238,23 +256,22 @@ bool joint_scores(JointState *s, const void *data, int at, int literal,
 
 // Same features and order as PhraseEvidence. The base scores are log probabilities.
 // Re-normalizing after the residual keeps paths at different offsets comparable.
-typedef struct {
-  float query[(K+H+1)*8], hidden[(18+1)*32], out[33];
-} PhraseWeights;
-size_t phrase_bytes(void) { return sizeof(PhraseWeights); }
+// Layout: query (K+H)x8 and bias, hidden 18x32 and bias, out 32x1 and bias.
+size_t phrase_bytes(int H) { return ((K+H+1)*8+(18+1)*32+33)*sizeof(float); }
 
 bool phrase_scores(JointState *s, const void *data, int at, int start, int count,
                    const float *items, int choices, float *out) {
   if (at<0 || at>=N || count<1 || count>B || start<0 || start>Nodes-count ||
       choices<1 || choices>V) return false;
-  const PhraseWeights *m=data;
+  const int H=s->H;
+  const float *wq=data, *wh=wq+(K+H+1)*8, *wo=wh+(18+1)*32;
   enum { Limit=10 };
   for (int i=0;i<count;i++,items+=Limit*9,out+=choices) {
     if (items[0]==0) continue;
-    float input[K+H], query[8], features[Limit][18], hidden[Limit*32], value[Limit];
+    float input[K+MaxH], query[8], features[Limit][18], hidden[Limit*32], value[Limit];
     memcpy(input,s->encoded[at],K*sizeof(float));
-    memcpy(input+K,s->node[start+i].h,H*sizeof(float));
-    dense(m->query,input,query,1,K+H,8);
+    memcpy(input+K,s->h+(start+i)*H,H*sizeof(float));
+    dense(wq,input,query,1,K+H,8);
     for (int j=0;j<8;j++) query[j]=tanhf(query[j]);
     int n=0, slot[Limit];
     for (;n<Limit && items[n*9]!=0;n++) {
@@ -265,9 +282,9 @@ bool phrase_scores(JointState *s, const void *data, int at, int start, int count
       features[n][9]=fmaxf(-16,out[0])/4;
       memcpy(features[n]+10,query,8*sizeof(float));
     }
-    dense(m->hidden,features[0],hidden,n,18,32);
+    dense(wh,features[0],hidden,n,18,32);
     for (int j=0;j<n*32;j++) hidden[j]/=1+expf(-hidden[j]);
-    dense(m->out,hidden,value,n,32,1);
+    dense(wo,hidden,value,n,32,1);
     for (int j=0;j<n;j++) {
       bool best=true;
       for (int k=0;k<n;k++) if (slot[j]==slot[k] &&

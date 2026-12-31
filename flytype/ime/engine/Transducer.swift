@@ -19,6 +19,9 @@ final class CursorModel {
   private struct Config: Decodable {
     let model: String?
     let bits: Int32?
+    let layers: Int32?
+    let width: Int32?
+    let blocks: Int32?
     let tokens: [String]
     let readings: [String: String]
     let english: [String: Float]
@@ -39,7 +42,8 @@ final class CursorModel {
     let decoder = JSONDecoder()
     let cfg = try decoder.decode(Config.self, from: Data(contentsOf: root.appendingPathComponent("joint.json")))
     checkpoint = cfg.model ?? "transduce-adapt"
-    phrases = checkpoint.hasPrefix("transduce-phrases") ? try PhraseTable(root: root) : nil
+    let bits = cfg.bits ?? 32, layers = cfg.layers ?? 8, width = cfg.width ?? 256, blocks = cfg.blocks ?? 4
+    phrases = checkpoint.hasPrefix("transduce-phrases") ? try PhraseTable(root: root, width: width) : nil
     tokens = cfg.tokens
     english = cfg.english
     let dict = Dictionary(uniqueKeysWithValues: cfg.tokens.enumerated().dropFirst(3).map {
@@ -52,8 +56,8 @@ final class CursorModel {
     readings = try decoder.decode([String: String].self,
       from: Data(contentsOf: root.appendingPathComponent("readings.json")))
     weights = try Data(contentsOf: root.appendingPathComponent("joint.bin"), options: .mappedIfSafe)
-    let bits = cfg.bits ?? 32
-    guard weights.count == joint_bytes(bits), tokens.count == 7995, let buffer = joint_create(bits)
+    guard weights.count == joint_bytes(bits, layers, width, blocks), tokens.count == 7995,
+          let buffer = joint_create(bits, layers, width, blocks)
     else { throw CocoaError(.fileReadCorruptFile) }
     state = buffer
   }
@@ -290,9 +294,9 @@ private final class PhraseTable {
   private var groups: [String: [Term]] = [:]
   let weights: Data
 
-  init(root: URL) throws {
+  init(root: URL, width: Int32) throws {
     weights = try Data(contentsOf: root.appendingPathComponent("phrases.bin"))
-    guard weights.count == phrase_bytes() else { throw CocoaError(.fileReadCorruptFile) }
+    guard weights.count == phrase_bytes(width) else { throw CocoaError(.fileReadCorruptFile) }
     let data = try String(contentsOf: root.appendingPathComponent("public.tsv"), encoding: .utf8)
     for line in data.split(separator: "\n") {
       let fields = line.split(separator: "\t")

@@ -8,15 +8,16 @@ void keep_warm(uint64_t nanoseconds);
 
 // The joint model operates on one composition at a time.
 typedef struct JointState JointState;
-JointState *joint_create(int bits);
+// layers: key encoder layers; width, blocks: causal text model.
+JointState *joint_create(int bits, int layers, int width, int blocks);
 void joint_destroy(JointState *state);
 void joint_reset(JointState *state);
-size_t joint_bytes(int bits);
+size_t joint_bytes(int bits, int layers, int width, int blocks);
 bool joint_encode(JointState *state, const void *data, int n, const int32_t *ids, const float *features);
 bool joint_history(JointState *state, const void *data, int start, int count,
                    const int32_t *tokens, const int32_t *parents, const int32_t *reuse);
 bool joint_scores(JointState *state, const void *data, int at, int literal,
                   int start, int count, const int32_t *ids, int choices, float *out);
-size_t phrase_bytes(void);
+size_t phrase_bytes(int width);
 bool phrase_scores(JointState *state, const void *data, int at, int start, int count,
                    const float *items, int choices, float *out);
