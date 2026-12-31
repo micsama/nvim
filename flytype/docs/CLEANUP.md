@@ -1,6 +1,6 @@
 # 待清理清单
 
-2026-12-31 记录，尚未删除任何东西。系统里装的是甲 0.2.13，乙正在本机训练。
+2026-12-31 记录，尚未删除任何东西。安装状态见[版本简史](VERSIONS.md)。
 
 **开始条件**：`switch → lccc → joint → phrases → qat` 五个阶段全部跑完。每个阶段都会重新加载 `general/`，中途改动可能让后面的阶段出错。
 
@@ -10,7 +10,7 @@ pgrep -fl 'train_joint_mlx|continue-joint'   # 没有输出，且五个阶段的
 
 ## 不能删
 
-- `build/local-shell/`：现役甲 0.2.13 的源码、构建脚本和资源。不在 git 里，内容与最近 8 个提交都不完全一致。
+- `build/local-shell/`：甲 0.2.13 双拼过渡版 的源码、构建脚本和资源。不在 git 里，内容与最近 8 个提交都不完全一致。
 - `cursor/Model.swift`、`cursor/Decode.{c,h}`、`cursor/Parallel.h`：甲的引擎。
 - `private/cursor-modern-mean-pairs`、`private/lattice-half`：甲的权重来源。
 - `private/key-actions/`、`build/continue-joint.py`、`build/local-replay.py`、`build/verify-mlx.py`：乙的训练数据和当天脚本。

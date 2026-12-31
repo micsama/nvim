@@ -1,6 +1,6 @@
 # 小鹤前文 · 文档
 
-[安装与使用](../README.md)。本机已安装乙 0.3.0 INT4，见[本机复训和架构实验](results/mac-mlx.md)。
+[版本简史](VERSIONS.md) · [安装与使用](../README.md)。本机已安装 0.3.0 MLX 联合版，见[本机复训和架构实验](results/mac-mlx.md)。
 
 ## 先看这几份
 1. [乙方案模型架构图](architecture.html)：一张图看懂现在的模型，含逐步示例、束搜索和规模。
