@@ -1,6 +1,7 @@
 """Train on real commit points while retaining W2's copy and alternate paths."""
 
 import argparse
+import json
 import shutil
 import time
 
@@ -292,14 +293,30 @@ def switch(source, pair_context, after_commit):
             committed=sum(map(len, extra.values())),
         ),
     )
-    (m.RUN / "paths").mkdir(exist_ok=True)
-    shutil.copyfile(source / "paths/model.safetensors", m.RUN / "paths/model.safetensors")
+
+
+def transfer_switch(source):
+    """Keep W2's text states and apply only the change learned in the switch stage."""
+    info = json.loads((source / STAGE / "training.json").read_text())
+    origin = BASE.parent / info["source"]
+    if m.RUN == origin:
+        raise ValueError("the switch training input must stay intact")
+    before, after = m.load(origin / STAGE), m.load(source / STAGE)
+    model = m.load(W2)
+    for group, weights in model.items():
+        for name, value in weights.items():
+            weights[name] = value + (after[group][name] - before[group][name])
+    m.save(model, STAGE, dict(base=BASE.name, before=origin.name, after=source.name))
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("stage", choices=("teacher", "tune", "states", "contrast", "words", "switch"))
-    cli.add_argument("--source", help="run with the tuned backbone and trained word reader")
+    cli.add_argument(
+        "stage", choices=("teacher", "tune", "states", "contrast", "words", "switch", "transfer")
+    )
+    cli.add_argument(
+        "--source", help="input run for switch training or the completed switch run to transfer"
+    )
     cli.add_argument("--pair-context", action="store_true", help="rehearse both readings during switch")
     cli.add_argument("--after-commit", action="store_true", help="resume typing after committing English")
     args = cli.parse_args()
@@ -311,10 +328,16 @@ if __name__ == "__main__":
     mx.random.seed(m.SEED)
     if stage == "tune":
         tune()
-    elif stage == "switch":
+    elif stage in ("switch", "transfer"):
         if not args.source or m.RUN == BASE.parent / args.source:
-            cli.error("choose a different --source run for the switch stage")
-        switch(BASE.parent / args.source, args.pair_context, args.after_commit)
+            cli.error("choose a different --source run")
+        source = BASE.parent / args.source
+        if stage == "switch":
+            switch(source, args.pair_context, args.after_commit)
+        else:
+            transfer_switch(source)
+        (m.RUN / "paths").mkdir(exist_ok=True)
+        shutil.copyfile(source / "paths/model.safetensors", m.RUN / "paths/model.safetensors")
     elif stage == "words":
         from training.model.word_paths import train
 
