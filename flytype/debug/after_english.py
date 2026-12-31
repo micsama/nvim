@@ -27,10 +27,10 @@ def inserted():
         yield text[:i], rng.choice(words), keys[2*i:2*i+2*n], text[i:i+n]
 
 
-def engineering():
+def engineering(source="engineering"):
     # First real Latin-to-Han transition per validation fragment. Use its original reading.
     rng = random.Random(206)
-    for row in map(json.loads, (ROOT/"private/engineering/engineering.jsonl").open()):
+    for row in map(json.loads, (ROOT/f"private/engineering/{source}.jsonl").open()):
         text, = row["targets"]
         m = re.search(r"([a-z]+)([一-鿿]{1,2})", text)
         if m:
@@ -51,9 +51,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("resources")
     parser.add_argument("count", nargs="?", type=int)
-    parser.add_argument("--engineering", action="store_true", help="use real text from engineering validation")
+    corpus = parser.add_mutually_exclusive_group()
+    corpus.add_argument("--engineering", action="store_const", const="engineering", help="same projects, other documents")
+    corpus.add_argument("--projects", action="store_const", const="projects", dest="engineering", help="other projects")
     args = parser.parse_args()
-    rows = list(islice(engineering(), args.count) if args.engineering else islice(inserted(), args.count or 600))
+    if args.engineering:
+        rows = list(islice(engineering(args.engineering), args.count))
+    else:
+        rows = list(islice(inserted(), args.count or 600))
     names = dict(line.rstrip().split("\t") for line in (ROOT/"data/english-names.tsv").open()) if args.engineering else {}
     queries = dict.fromkeys((left+w, k) for left, word, k, _ in rows for w in ("", word, names.get(word, word)))
     first = predict(args.resources, queries)

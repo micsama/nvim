@@ -29,3 +29,5 @@ cn-learning	engineering,networks	网络课程笔记第 1 至 6 章	1530 个训�
 progit2-zh	engineering,git	Pro Git 中文第 2 版	3792 个训练片段	CC BY-NC-SA 3.0	engineering/progit2-zh.tar.gz	https://github.com/progit/progit2-zh
 docs-cn	engineering,database	TiDB 中文文档	33934 个训练片段	CC BY-SA 3.0	engineering/docs-cn.tar.gz	https://github.com/pingcap/docs-cn
 kubernetes-website	engineering,cloud	Kubernetes 中文概念与教程	20128 个训练片段	CC BY 4.0	engineering/website.tar.gz	https://github.com/kubernetes/website
+vue-docs-zh	engineering,frontend	Vue 中文文档，仅跨项目回放	6117 个片段	文档文字 CC BY 4.0	engineering-eval/docs-zh-cn.tar.gz	https://github.com/vuejs-translations/docs-zh-cn
+react-docs-zh	engineering,frontend	React 中文文档，仅跨项目回放	14638 个片段	文档文字 CC BY 4.0	engineering-eval/zh-hans.react.dev.tar.gz	https://github.com/reactjs/zh-hans.react.dev
