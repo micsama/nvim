@@ -136,16 +136,21 @@ def cast(p):
     return {name: value.astype(mx.bfloat16) for name, value in p.items()}
 
 
-def key_loss(params, batch):
-    # Train on the emitted actions directly. Every key is visible, all answers hidden.
-    p = cast(params["keys"])
-    ids, pos, _, code, labels = batch[:, :5].transpose(1, 0, 2)
-    active = labels >= 0
-    enc = encode(p, ids, .1)
+def key_scores(weights, batch, rate):
+    p = cast(weights)
+    ids, pos, _, code = batch[:, :4].transpose(1, 0, 2)
+    enc = encode(p, ids, rate)
     x = enc[mx.arange(len(ids))[:, None], pos]
     allowed = LEGAL[code]
     logits = mx.take_along_axis(linear(p, "out", x), mx.maximum(allowed, 0), -1)
-    scores = mx.where(allowed >= 0, logits.astype(mx.float32), -1e6)
+    return mx.where(allowed >= 0, logits.astype(mx.float32), -1e6)
+
+
+def key_loss(params, batch):
+    # Train on the emitted actions directly. Every key is visible, all answers hidden.
+    scores = key_scores(params["keys"], batch, .1)
+    labels = batch[:, 4]
+    active = labels >= 0
     ce = nn.losses.cross_entropy(scores, mx.maximum(labels, 0))
     return (ce*active).sum() / active.sum()
 

@@ -171,6 +171,28 @@ def four_layers(weights):
     return result
 
 
+def distill_switch(source):
+    """Compress the key encoder before training the fusion layer with a new LM."""
+    mx.random.seed(m.SEED)
+    teacher = m.load(source)["keys"]
+    student = {"keys": four_layers(m.load(source)["keys"])}
+
+    def loss(params, batch):
+        truth = m.key_scores(teacher, batch, 0.)
+        scores = m.key_scores(params["keys"], batch, 0.)
+        return distillation_loss(scores, truth, batch[:, 4])
+
+    m.train("mac-switch", student, m.focused_rows(), loss, {"keys": .00012}, tokens=8192)
+
+
+def distillation_loss(logits, target, labels):
+    temp = 2.
+    soft = -(mx.softmax(target/temp, -1)*nn.log_softmax(logits/temp, -1)).sum(-1)
+    ce = nn.losses.cross_entropy(logits, mx.maximum(labels, 0))
+    valid = labels >= 0
+    return ((.25*ce + .75*temp**2*soft)*valid).sum()/valid.sum()
+
+
 def shrink(distill):
     # Hold history, fusion, English hints and phrase scoring fixed. Same initial
     # layers, examples, order, optimizer and schedule for both objectives.
@@ -183,13 +205,11 @@ def shrink(distill):
     def loss(student, batch):
         logits = m.joint_scores({**teacher, **student}, batch, (en, han), training=False)
         labels = batch[:, 4]
-        valid = labels >= 0
-        value = nn.losses.cross_entropy(logits, mx.maximum(labels, 0))
         if distill:
             target = m.joint_scores(teacher, batch, (en, han), training=False)
-            temp = 2.
-            soft = -(mx.softmax(target/temp, -1)*nn.log_softmax(logits/temp, -1)).sum(-1)
-            value = .25*value + .75*temp**2*soft
+            return distillation_loss(logits, target, labels)
+        valid = labels >= 0
+        value = nn.losses.cross_entropy(logits, mx.maximum(labels, 0))
         return (value*valid).sum()/valid.sum()
 
     m.train(tag, params, rows, loss, {"keys": .00012})
@@ -198,7 +218,8 @@ def shrink(distill):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains",
-                                               "lccc", "domains-v2"))
+                                               "lccc", "domains-v2", "distill-switch"))
+    parser.add_argument("--teacher", default="../round-0.4/mac-switch")
     parser.add_argument("--width", type=int, default=384)
     parser.add_argument("--layers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=m.SEED)
@@ -217,6 +238,8 @@ if __name__ == "__main__":
         domains(args.seed, (("mac-lm-lccc", "4x256"), ("probe-lm-6x384-206-lccc", "6x384")), "domains-v2")
     elif args.experiment == "lm":
         language(args.width, args.layers, args.seed)
+    elif args.experiment == "distill-switch":
+        distill_switch(args.teacher)
     elif args.experiment in ("mix", "dialogue"):
         if (args.layers, args.width) not in ((4, 256), (6, 384)):
             parser.error("no reference checkpoint with those dimensions")
