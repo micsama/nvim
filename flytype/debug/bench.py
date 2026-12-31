@@ -1,6 +1,8 @@
 """Replay complete sentences in CursorCheck. Use --rows for a single diagnostic set."""
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 from math import log1p
 from pathlib import Path
@@ -83,8 +85,8 @@ def trace_input():
         yield row["left"]+"\t"+raw+"\n"
 
 
-def compare_traces(resources, programs, paced=False):
-    """Time both native binaries on identical events, in opposite orders."""
+def compare_traces(resources, programs, paced=False, trial=None):
+    """Time two builds or two models on identical events, in opposite orders."""
     import numpy as np
 
     # Keep complete full/half pairs, one in four, for the slower paced replay.
@@ -92,10 +94,12 @@ def compare_traces(resources, programs, paced=False):
     flags = ["--trace", "--paced"] if paced else ["--trace"]
     print("sequences", payload.count("\n"), "gap ms", 50 if paced else 0, flush=True)
     count = sum(len(r.split("\t")[1]) for r in payload.splitlines())
-    expected = None
+    roots = (resources, trial or resources)
+    labels = roots if trial else programs
+    expected = {}
     timings = collections.defaultdict(list)
     for i in (0, 1, 1, 0):
-        proc = subprocess.run([programs[i], resources, *flags], input=payload,
+        proc = subprocess.run([programs[i], roots[i], *flags], input=payload,
                               stdout=subprocess.PIPE, text=True, check=True)
         rows = []
         for line in proc.stdout.splitlines():
@@ -104,14 +108,29 @@ def compare_traces(resources, programs, paced=False):
             timings[i, "1-14" if int(size) <= 14 else "15+"].append(float(elapsed))
         if len(rows) != count:
             raise ValueError(f"expected {count} frames, got {len(rows)}")
-        if expected is None:
-            expected = rows
-        changed = sum(a != b for a, b in zip(expected, rows, strict=True))
-        print(programs[i], "events", count, "changed rows", changed, flush=True)
-        if changed:
-            raise ValueError("candidate rows differ")
+        reference = expected.setdefault(i if trial else 0, rows)
+        changed = sum(a != b for a, b in zip(expected[0], rows, strict=True))
+        print(labels[i], "events", count, "changed rows", changed, flush=True)
+        if rows != reference:
+            raise ValueError("candidate rows differ for the same model")
     for (i, length), values in sorted(timings.items()):
-        print(programs[i], length, len(values), "P50/P95 ms", np.percentile(values, [50, 95]).round(3))
+        print(labels[i], length, len(values), "P50/P95 ms", np.percentile(values, [50, 95]).round(3))
+
+
+@contextmanager
+def temporary_config(resources, config, *, public=True):
+    """Replay identical native weights with different lookup metadata."""
+    base = Path(resources).resolve()
+    with TemporaryDirectory() as folder:
+        dest = Path(folder)
+        for path in (*base.glob("*.bin"), base/"readings.json"):
+            (dest/path.name).symlink_to(path)
+        if public:
+            (dest/"public.tsv").symlink_to(base/"public.tsv")
+        else:
+            (dest/"public.tsv").touch()
+        (dest/"joint.json").write_text(json.dumps(config, ensure_ascii=False))
+        yield dest
 
 
 def english_dictionary(resources, dictionary):
@@ -133,11 +152,7 @@ def english_dictionary(resources, dictionary):
                for j in range(i+5, min(len(s), i+24)+1)):
             rows.append(r)
     print(resources, "新增词", len(extra), "需回放", len(rows), flush=True)
-    with TemporaryDirectory() as folder:
-        dest = Path(folder)
-        for path in (*base.glob("*.bin"), base/"readings.json", base/"public.tsv"):
-            (dest/path.name).symlink_to(path)
-        (dest/"joint.json").write_text(json.dumps(config, ensure_ascii=False))
+    with temporary_config(base, config) as dest:
         for r, old, new in zip(rows, decode(rows, base), decode(rows, dest), strict=True):
             targets = set(r["targets"])
             a = bool(targets.intersection(old[:1]))
@@ -171,51 +186,103 @@ def identifiers(base, trial):
         print(group, dict(counts))
 
 
-def usage(resources):
-    """Measure extra actions and memory in isolated engines, without the live log."""
+def memory(exe, root):
     from training.eval.lex_metrics import PROBE, at_offset
 
-    rows = list(map(json.loads, PROBE.open()))
+    rows = [json.loads(line) for line in PROBE.open()]
     new = [(r[5], r[4]) for r in rows if r[0] == "han"]
-    examples = [r for r in rows if r[0] in ("han", "conflict")]
-    queries = []
-    for group, left, raw, _, word, code, _ in examples:
+    cases, queries = [], []
+    for group, left, raw, gold, word, code, start in rows:
         if group == "conflict":
             (code, word), = [(k, t) for k, t in new if k in raw]
+        elif group != "han":
+            continue
+        cases.append((group, gold, word, start, raw))
         queries.append(f"{code}\t{word}\t{left}\t{raw}\n")
-    out = subprocess.run([ROOT/"build/CursorCheck", resources, "--memory"],
-                         input="".join(queries), stdout=subprocess.PIPE, text=True, check=True)
-    memory = collections.defaultdict(collections.Counter)
-    for row, result in zip(examples, map(json.loads, out.stdout.splitlines()), strict=True):
-        group, _, _, gold, word, _, start = row
+    proc = subprocess.run([exe, root, "--memory"], input="".join(queries),
+                          text=True, stdout=subprocess.PIPE, check=True)
+    output = list(map(json.loads, proc.stdout.splitlines()))
+    counts = collections.defaultdict(collections.Counter)
+    for (group, gold, word, start, raw), result in zip(cases, output, strict=True):
         for stage, choices in result.items():
-            first = choices[0]
-            stats = memory[group, stage]
-            stats.update(n=1, sentence=int(first == gold))
-            if word:
-                stats["term"] += at_offset(first, word, start)
-    for key, stats in sorted(memory.items()):
-        print(key, dict(stats), flush=True)
+            m = counts[group, stage]
+            m["n"] += 1
+            m["sentence"] += choices[0] == gold
+            m["sentence3"] += gold in choices[:3]
+            if group == "han":
+                present = [at_offset(item, word, start) for item in choices]
+                m["term"] += present[0]
+                m["term3"] += any(present[:3])
+                m["term4"] += any(present)
+    for k, stats in sorted(counts.items()):
+        print(*k, dict(stats), flush=True)
+    return output
 
+
+def usage_sample(independent):
     groups = collections.defaultdict(list)
     for r in map(json.loads, (ROOT/"private/benchmark-v1/joint-dev.jsonl").open()):
         groups[r["group"], len(r["keys"]) % 2].append((r["left"], r["keys"], *r["targets"]))
-    rng = random.Random(206)
-    total = collections.Counter()
+    rng, extra = random.Random(206), random.Random(207)
+    selected = []
     for key, group in sorted(groups.items()):
-        subset = rng.sample(group, min(120, len(group)))
-        query = "".join("\t".join(item)+"\n" for item in subset)
-        proc = subprocess.run([ROOT/"build/Effort", resources, "--trajectory"], input=query,
+        rows = rng.sample(group, min(120, len(group)))
+        if independent:
+            used = {r[1] for r in rows}
+            rows = extra.sample([r for r in group if r[1] not in used], 320)
+        selected.extend((key, r) for r in rows)
+    return selected
+
+
+def usage(resources, selected, effort):
+    """Replay every key with empty local memory, keeping the order for paired comparisons."""
+    def replay_chunk(chunk):
+        query = "".join("\t".join(item)+"\n" for _, item in chunk)
+        proc = subprocess.run([effort, resources, "--trajectory"], input=query,
                               stdout=subprocess.PIPE, text=True, check=True)
-        stats = collections.Counter()
-        for _, line in zip(subset, proc.stdout.splitlines(), strict=True):
-            _, _, first, picks, tabs, ok, regressions = map(int, line.split())
-            stats.update(n=1, first=first, picks=picks, tabs=tabs, ok=ok,
-                         prefix_lost=int(regressions > 0), regressions=regressions,
-                         extra=picks+tabs-1 if ok else 0)
-        total.update(stats)
-        print(key, dict(stats), flush=True)
-    print("全部", dict(total))
+        return [(key, list(map(int, row.split())))
+                for (key, _), row in zip(chunk, proc.stdout.splitlines(), strict=True)]
+
+    stats = collections.defaultdict(collections.Counter)
+    results = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        chunks = (selected[i:i+40] for i in range(0, len(selected), 40))
+        for part in pool.map(replay_chunk, chunks):
+            results.extend(part)
+            for key, (_, _, first, picks, tabs, ok, regressions) in part:
+                stats[key].update(n=1, first=first, picks=picks, tabs=tabs, ok=ok,
+                                  prefix_lost=int(regressions > 0), regressions=regressions,
+                                  extra=picks+tabs-1 if ok else 0)
+    total = collections.Counter()
+    for key, counts in sorted(stats.items()):
+        total.update(counts)
+        print(key, dict(counts), flush=True)
+    print("全部", dict(total), flush=True)
+    return results
+
+
+def compare_prefixes(resources, selected, effort):
+    """Change only the displayed prefix. Leave the actual resource folder untouched."""
+    config = json.loads((Path(resources)/"joint.json").read_text())
+    runs = []
+    for method in ("agreement", "path"):
+        print(method, flush=True)
+        with temporary_config(resources, dict(config, pathPrefix=method == "path")) as root:
+            runs.append(usage(root, selected, effort))
+
+    paired = collections.defaultdict(collections.Counter)
+    for (key, a), (_, b) in zip(*runs, strict=True):
+        if a[2] != b[2]:
+            raise ValueError("prefix display changed the first choice")
+        if not (a[5] and b[5]):
+            paired[key].update(incomplete=1)
+            continue
+        change = (b[3]+b[4]) - (a[3]+a[4])
+        paired[key].update(saved=int(change < 0), equal=int(change == 0), more=int(change > 0),
+                           extra_delta=change, first_missed=int(not a[2]),
+                           missed_delta=change if not a[2] else 0)
+    for key, counts in sorted(paired.items()):
+        print("paired", key, dict(counts))
 
 
 if __name__ == "__main__":
@@ -223,9 +290,15 @@ if __name__ == "__main__":
     parser.add_argument("resources", nargs="+")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--usage", action="store_true", help="python -m debug.bench --usage (needs build/Effort)")
+    mode.add_argument("--compare-prefixes", action="store_true",
+                      help="same model, compare final-path agreement with expected savings")
+    parser.add_argument("--independent", action="store_true", help="second usage sample, 1,920 inputs")
+    parser.add_argument("--effort", type=Path, default=ROOT/"build/Effort", help="Effort executable for --usage")
     mode.add_argument("--dev", action="store_true", help="6,000 paired full and half inputs from joint-dev")
     mode.add_argument("--trace", type=Path, nargs=2, metavar=("BASE", "TRIAL"),
                       help="compare two Profile binaries on every keystroke")
+    mode.add_argument("--trace-models", type=Path, metavar="PROFILE",
+                      help="compare two resource folders with the same Profile binary")
     parser.add_argument("--paced", action="store_true",
                         help="with --trace, take one in four pairs and pause 50 ms between keys")
     mode.add_argument("--mixed", action="store_true", help="lowercase ASCII keys, at most 48")
@@ -233,8 +306,13 @@ if __name__ == "__main__":
     mode.add_argument("--identifiers", action="store_true", help="same model, without and with English parts")
     mode.add_argument("--rows", type=Path, help="JSONL with group, left, keys and targets")
     args = parser.parse_args()
-    if args.paced and not args.trace:
-        parser.error("--paced requires --trace")
+    if args.paced and not (args.trace or args.trace_models):
+        parser.error("--paced requires --trace or --trace-models")
+    if args.trace_models:
+        if len(args.resources) != 2:
+            parser.error("--trace-models needs two resource folders")
+        compare_traces(args.resources[0], [args.trace_models]*2, args.paced, args.resources[1])
+        raise SystemExit
     if args.identifiers:
         if len(args.resources) != 2:
             parser.error("--identifiers needs a baseline and its variant with English parts")
@@ -248,10 +326,15 @@ if __name__ == "__main__":
         for root in args.resources:
             english_dictionary(root, args.english_dict)
         raise SystemExit
-    if args.usage:
+    if args.usage or args.compare_prefixes:
+        selected = usage_sample(args.independent)
         for root in args.resources:
             print(root)
-            usage(root)
+            if args.compare_prefixes:
+                compare_prefixes(root, selected, args.effort)
+            else:
+                memory(ROOT/"build/CursorCheck", root)
+                usage(root, selected, args.effort)
         raise SystemExit
     if args.dev:
         rows = list(development())
