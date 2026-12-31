@@ -16,6 +16,15 @@ DEST = RUN / "switch-data"
 WORD = re.compile("[A-Za-z0-9]+")
 
 
+def held_switch_keys():
+    # A window cut out of a training article can match a held-out article verbatim.
+    held = held_keys()
+    for part in ("dev", "test"):
+        with (OUT.parent/"domains-v1"/f"{part}.jsonl").open() as f:
+            held.update(json.loads(line)["keys"] for line in f)
+    return held
+
+
 def word_breaker(path):
     """Highest-probability segmentation using the local jieba unigram counts."""
     with path.open() as f:
@@ -63,7 +72,7 @@ def prepare():
     DEST.mkdir(parents=True, exist_ok=True)
     rng = random.Random(122)
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
-    held = held_keys()
+    held = held_switch_keys()
     segment = word_breaker(DATA / "sources/jieba/jieba-dict.txt")
     seen, buckets, stats = set(), {}, Counter()
     with (DEST / "sources.jsonl").open("w") as manifest:

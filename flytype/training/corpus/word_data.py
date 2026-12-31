@@ -7,8 +7,7 @@ import re
 
 import numpy as np
 
-from training.corpus.key_direct_data import held_keys
-from training.corpus.key_switch_data import DATA, DEST
+from training.corpus.key_switch_data import DATA, DEST, held_switch_keys
 from training.corpus.prepare import convert
 from training.model.key_actions import Alphabet, OUT, RUN, add
 
@@ -46,10 +45,7 @@ def prepare():
     rng = random.Random(206)
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     items = list(dictionary(abc))
-    held = held_keys()
-    for split in ("dev", "test"):
-        for r in map(json.loads, (OUT.parent/f"domains-v1/{split}.jsonl").open()):
-            held.add(r["keys"])
+    held = held_switch_keys()
     used = set(previous_words(abc))
     mid = [(word, k) for word, k, n in items if 20 <= n < 200 and word not in used and k not in held]
     rng.shuffle(mid)
