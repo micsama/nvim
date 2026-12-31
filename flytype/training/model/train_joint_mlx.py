@@ -291,7 +291,7 @@ def phrase_scores(p, x, h, scores, items, training):
     return scores + mx.where(delta > -7., delta, 0.)
 
 
-def joint_scores(params, batch, tables=None, training=True):
+def joint_scores(params, batch, tables=None, training=True, *, return_states=False, actions_limit=None):
     keys = cast(params["keys"])
     text = cast(params["history"])
     ids, pos, prev, code, _ = batch[:, :5].transpose(1, 0, 2)
@@ -301,6 +301,9 @@ def joint_scores(params, batch, tables=None, training=True):
     # At left+i the input is the preceding output, or the last committed character.
     prefix = mx.concatenate([mx.full((len(ids), 1), START), ids[:, :-1]], axis=1)
     hist = mx.where(offset <= left, prefix, prev[row, mx.maximum(offset-left, 0)])
+    if actions_limit is not None:
+        # Full history and full key attention, fewer padded vocabulary projections.
+        pos, code, offset = (a[:, :actions_limit] for a in (pos, code, offset))
     rate = .1 if training else 0.
     english = None
     if tables is not None:
@@ -322,8 +325,10 @@ def joint_scores(params, batch, tables=None, training=True):
     scores = key_out.astype(mx.float32) + mx.sigmoid(delta[..., K:]-1.5)*text_out.astype(mx.float32)
     scores = mx.where(allowed >= 0, scores, -1e6)
     if "phrases" in params:
-        items = tables[1][batch[:, 6:].transpose(0, 2, 1)]
+        items = tables[1][batch[:, 6:, :actions_limit].transpose(0, 2, 1)]
         scores = phrase_scores(params["phrases"], x, h, scores, items, training)
+    if return_states:
+        return scores, x, h, allowed
     return scores
 
 
