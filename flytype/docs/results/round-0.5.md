@@ -43,3 +43,15 @@ for name in x1-k4 x1-k8; do
   python -m training.model.export_transducer "$d/Resources" --model transduce-phrases-lccc-qat --bits 4
 done
 ```
+
+## X2 · 整词样本
+
+在空目录执行 `FLYTYPE_RUN=x2 python -m training.corpus.word_data`。从 jieba 的 2–8 字词中排除人名、地名、机构和数词标签，按 log(1 + 词频) 不放回抽样，同码多词的抽样权重翻倍。新增 55,000 条，占 613,229 条 switch 数据的 8.97%。其中 14,249 条为末字半码，13,810 条带随机短前文，27,622 条存在同码词。公共词库不变。
+
+用 `python debug/bench.py --rows private/key-actions/runs/x2/words.jsonl <Resources>` 比较 2,000 个中频整词，空前文、全码。按目标词留出，允许曾经训练过同音的其他词。若连同音输入也剔除，双字词仅剩 8 条，失去代表性。保留的词未作为基础及 round-0.4 按键训练的独立目标，新增样本也排除了这批全码和末字半码。词仍可能在文字预训练、长句或公共词库中出现。下表每格为首选 / 前三命中率（%）。
+
+| 组合 | 全部 2,000 | 双字 1,051 | 三字及以上 949 |
+|---|---:|---:|---:|
+| v0.3.0-mlx | 54.60 / 78.20 | 34.63 / 67.36 | 76.71 / 90.20 |
+| round-0.4 甲 | 61.15 / 82.70 | 35.78 / 70.03 | 89.25 / 96.73 |
+| round-0.4 乙 | 63.05 / 83.70 | 38.92 / 71.74 | 89.78 / 96.94 |
