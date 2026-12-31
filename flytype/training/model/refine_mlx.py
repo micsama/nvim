@@ -1,35 +1,11 @@
 """Refine one small head while keeping the deployed INT4 towers fixed."""
 import argparse
-from collections import defaultdict
 
 import mlx.core as mx
 import mlx.nn as nn
-import numpy as np
 
-from training.corpus.domain_data import decode
-from training.corpus.key_switch_data import DATA, word_breaker
+from training.model.w2_data import word_ends
 from training.model import train_joint_mlx as m
-
-
-def word_ends():
-    cut = word_breaker(DATA/"sources/jieba/jieba-dict.txt")
-    rng = np.random.default_rng(m.SEED)
-    buffers = defaultdict(bytearray)
-    for source in ("everyday", "domains-v1"):
-        with np.load(m.OUT.parent/source/"mix.npz") as parts:
-            for rows in parts.values():
-                subset = rows[rng.choice(len(rows), len(rows)//5, replace=False)]
-                for batch in decode(subset):
-                    for text in batch.splitlines():
-                        if not 4 <= len(text) <= 24:
-                            continue
-                        w = next(w for w in (8, 16, 24) if len(text) <= w)
-                        row = np.zeros((2, w+1), np.int16)
-                        row[0, :len(text)+1] = [m.START] + [m.ABC.ids[c] for c in text]
-                        row[1, 1:len(text)+1] = 1
-                        row[1, cut(text)[1:]] = 2
-                        buffers[w].extend(row.tobytes())
-    return [np.frombuffer(b, np.int16).reshape(-1, 2, w+1) for w, b in buffers.items()]
 
 
 def quantized(params):
@@ -69,7 +45,7 @@ def boundary(base):
                                             with_logits=True, reduction="none")
         return (ce * (labels > 0)).sum() / (labels > 0).sum()
 
-    return m.train("before-end", {"boundary": head}, word_ends(), loss,
+    return m.train("before-end", {"boundary": head}, word_ends(m.ABC, m.SEED), loss,
                    {"boundary": .003}, tokens=12288, warmup=60)
 
 

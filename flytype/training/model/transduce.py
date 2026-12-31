@@ -62,14 +62,14 @@ def batches():
 
 class Words(nn.Module):
     """Dynamic Han word actions. All spellings stay available character by character."""
-    def __init__(self, abc, lex):
+    def __init__(self, abc, lex, width=D):
         super().__init__()
         index, entries = vocabulary(abc, lex)
         self.register_buffer("index", index, persistent=False)
         self.register_buffer("entries", entries, persistent=False)
-        self.state = nn.Linear(384+D, 64)
-        self.a = nn.Linear(D, 64)
-        self.b = nn.Linear(D, 64)
+        self.state = nn.Linear(384+width, 64)
+        self.a = nn.Linear(width, 64)
+        self.b = nn.Linear(width, 64)
         self.score = nn.Sequential(nn.Linear(67, 32), nn.SiLU(), nn.Linear(32, 1))
         nn.init.constant_(self.score[-1].bias, -3.)
 
@@ -123,9 +123,9 @@ def english_batches(phrases=False):
 
 class PhraseEvidence(nn.Module):
     """A learned residual on legal character actions, before softmax and pruning."""
-    def __init__(self):
+    def __init__(self, width=D):
         super().__init__()
-        self.query = nn.Linear(384+D, 8)
+        self.query = nn.Linear(384+width, 8)
         self.score = nn.Sequential(nn.Linear(18, 32), nn.SiLU(), nn.Linear(32, 1))
         nn.init.zeros_(self.score[-1].weight)
         nn.init.zeros_(self.score[-1].bias)
@@ -153,9 +153,9 @@ class PhraseEvidence(nn.Module):
 
 class LocalAttention(nn.Module):
     """Read nearby key states conditioned on each path's causal text prefix."""
-    def __init__(self):
+    def __init__(self, width=D):
         super().__init__()
-        self.query = nn.Linear(D + 384, 128, bias=False)
+        self.query = nn.Linear(width + 384, 128, bias=False)
         self.kv = nn.Linear(384, 256, bias=False)
         self.relative = nn.Parameter(torch.zeros(13, 4))
         self.out = nn.Linear(128, 384, bias=False)
@@ -183,25 +183,26 @@ class LocalAttention(nn.Module):
 
 
 class Transducer(nn.Module):
-    def __init__(self, lex=None, *, limited=False, english=False, focus=False, phrases=False):
+    def __init__(self, lex=None, *, limited=False, english=False, focus=False, phrases=False,
+                 key_layers=8, width=D, blocks=4):
         super().__init__()
         self.limited = limited
         self.abc = alphabet()
-        self.keys = Denoiser(self.abc, "large")
+        self.keys = Denoiser(self.abc, "large", depth=key_layers)
         for alias, code in ALIASES.items():
             self.keys.lookup[self.abc.ids[alias[0]], self.abc.ids[alias[1]]] = self.abc.index[code]
-        self.history = History(len(self.abc.tokens))
-        self.fuse = nn.Sequential(nn.Linear(384+D, 256), nn.SiLU(), nn.Linear(256, 385))
+        self.history = History(len(self.abc.tokens), width=width, layers=blocks)
+        self.fuse = nn.Sequential(nn.Linear(384+width, width), nn.SiLU(), nn.Linear(width, 385))
         nn.init.zeros_(self.fuse[-1].weight)
         nn.init.zeros_(self.fuse[-1].bias)
-        self.words = Words(self.abc, lex) if lex is not None else None
+        self.words = Words(self.abc, lex, width) if lex is not None else None
         self.english = nn.Linear(5, 384, bias=False) if english else None
         if english:
             nn.init.zeros_(self.english.weight)
             self.register_buffer("entries", None, persistent=False)
         self.register_buffer("allowed", torch.from_numpy(self.abc.legal()), persistent=False)
-        self.focus = LocalAttention() if focus else None
-        self.phrases = PhraseEvidence() if phrases else None
+        self.focus = LocalAttention(width) if focus else None
+        self.phrases = PhraseEvidence(width) if phrases else None
 
     def encode(self, ids, matches=None):
         visible = torch.zeros_like(ids)

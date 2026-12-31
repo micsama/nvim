@@ -1,13 +1,13 @@
 # 小鹤前文 · 当前任务
 
-**当前安装**　0.3.0 MLX 联合版（`transduce-phrases-lccc-qat`，INT4），2026-12-31 本机训练，Git 标签 `flytype/v0.3.0-mlx`。历次版本见[版本简史](VERSIONS.md)。
+**当前安装**　2027-01-01 在 M1 Pro 上安装 0.3.0 W2（`transduce-phrases-w2-cuda-qat`，INT4）。[实测记录](results/w2-cuda.md) · [复训与指定模型构建](RETRAIN.md#分阶段训练与导出)。默认构建保留 0.3.0 MLX 联合版，Git 标签 `flytype/v0.3.0-mlx`。历次版本见[版本简史](VERSIONS.md)。
 
 方向和优先级见[接下来的方向](ROADMAP.md)，数据缺口见[语料清单](DATA.md)。这里只放近期要做、要验收的事。
 
 ## 近期任务
 
-1. **整句与延迟**　六层文字模型和四层按键的 [X1 对照](results/round-0.5.md) 已通过整句目标。候选模型定下后复测分差搜索和真实逐键耗时。
-2. **训练数据**　以 x2 的整词训练为基线，比较日常书面语、低频词回放和工程文档。区分见过的成语和独立留出。
+1. **语境和同码词**　按 [W2 之后](W2-NEXT.md) 替换随机前文，优先比较相同按键在两个前文下能否同时选对，保留空前文和中英混打对照。
+2. **整句与延迟**　统计长句首选变化与额外选词操作，检查完整词第一次掉出候选的位置。继续按短键串、长键串分别计时。
 3. **候选与纠错**　比较词尾对不同语料的作用。复测最终组合的内部省键和非法码邻键备选，单列正常中文与英文干扰。
 4. **个人词库**　观察主动选词一次后的新句迁移，同时检查同音词受干扰的比例。
 
@@ -42,14 +42,14 @@
 
 ## 如何复测
 
-先在 `flytype/` 运行 `bash scripts/build.sh --check`。当前构建从本地 safetensors 导出，检查完整码表、分段选词、英文输入、反馈与个人词库。
+先在 `flytype/` 按[复训说明](RETRAIN.md#分阶段训练与导出)指定 W2 并构建。当前构建从本地 safetensors 导出，检查完整码表、分段选词、英文输入、反馈与个人词库。
 
 ```sh
 build/FlyCursor.app/Contents/MacOS/FlyCursor --check
 build/小鹤前文试打.app/Contents/MacOS/FlyCursor --smoke
 ```
 
-第一条检查输入法包、控制器和模型，默认构建输出应包含 `transduce-adapt`；构建当前安装版要加 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4`，见 [RETRAIN.md](RETRAIN.md)。第二条在独立窗口模拟按键，将截图写入 `build/results/`。两项都不切换输入源，不写日常选词记录。
+第一条检查输入法包、控制器和模型，W2 应输出 `transduce-phrases-w2-cuda-qat`，未指定模型的默认构建输出 `transduce-phrases-lccc-qat`。第二条在独立窗口模拟按键，将截图写入 `build/results/`。两项都不切换输入源，不写日常选词记录。
 
 ### 系统切换与耗时
 
@@ -57,10 +57,11 @@ build/小鹤前文试打.app/Contents/MacOS/FlyCursor --smoke
 
 ```sh
 xcrun clang -fobjc-arc debug/SwitchCheck.m -framework Carbon -framework Cocoa -o build/SwitchCheck
+build/SwitchCheck --panel
 build/SwitchCheck
 build/SwitchCheck --profile
 ```
 
-普通模式连续五轮比较 `nihc` 加空格的英文原文和「你好」。若开启反馈，这些上屏会进入日志。`--profile` 每轮输入 14 个字母后按 Esc，共 270 键，不提交文字。
+`--panel` 在自测窗口输入 `nihc` 后用 Esc 取消，连续三轮检查预编辑和小鹤候选窗是否同时在屏幕上，并检查最后候选窗是否消失。窗口失去焦点就停止。只查窗口属性，不截图。普通模式连续五轮比较 `nihc` 加空格的英文原文和「你好」。若开启反馈，这些上屏会进入日志。`--profile` 每轮输入 14 个字母后按 Esc，共 270 键，不提交文字。
 
 开启反馈后，每 128 个处理键更新一次 `~/Library/Application Support/FlypyLab/Feedback/timing.json`。各数组为毫秒计的 P50、P95、P99。`engine` 含测宽，`marked` 含预编辑和上屏。各阶段分位数不能相加，`total` 不含异步绘制和刷新。打字时 `keep_warm` 让一个性能核心保持高频，最后一键 0.6 秒后停止，低电量模式下不启用；不保温时，按键间隙的降频会使各阶段慢数倍。`anchor` 只在每次组字的第一键同步查询，之后在候选显示后再核对。

@@ -23,34 +23,34 @@ def alphabet():
 
 
 class Block(nn.Module):
-    def __init__(self):
+    def __init__(self, width=D):
         super().__init__()
-        self.norm = nn.LayerNorm(D)
-        self.qkv = nn.Linear(D, 3*D)
-        self.proj = nn.Linear(D, D)
-        self.ff = nn.Sequential(nn.LayerNorm(D), nn.Linear(D, 3*D), nn.GELU(),
-                                nn.Linear(3*D, D), nn.Dropout(.1))
+        self.norm = nn.LayerNorm(width)
+        self.qkv = nn.Linear(width, 3*width)
+        self.proj = nn.Linear(width, width)
+        self.ff = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 3*width), nn.GELU(),
+                                nn.Linear(3*width, width), nn.Dropout(.1))
 
     def forward(self, x, past=None):
-        n, t, _ = x.shape
-        q, k, v = self.qkv(self.norm(x)).view(n, t, 3, 4, D//4).permute(2,0,3,1,4).unbind(0)
+        n, t, width = x.shape
+        q, k, v = self.qkv(self.norm(x)).view(n, t, 3, width//64, 64).permute(2,0,3,1,4).unbind(0)
         if past is not None:
             assert t == 1
             k = torch.cat((past[0], k), 2)
             v = torch.cat((past[1], v), 2)
         y = F.scaled_dot_product_attention(q, k, v, is_causal=past is None)
-        x = x + self.proj(y.transpose(1,2).reshape(n, t, D))
+        x = x + self.proj(y.transpose(1,2).reshape(n, t, width))
         return x + self.ff(x), (k, v)
 
 
 class History(nn.Module):
-    def __init__(self, vocab):
+    def __init__(self, vocab, width=D, layers=4):
         super().__init__()
-        self.embed = nn.Embedding(vocab, D)
-        self.position = nn.Embedding(97, D)
-        self.blocks = nn.ModuleList(Block() for _ in range(4))
-        self.norm = nn.LayerNorm(D)
-        self.out = nn.Linear(D, vocab)
+        self.embed = nn.Embedding(vocab, width)
+        self.position = nn.Embedding(97, width)
+        self.blocks = nn.ModuleList(Block(width) for _ in range(layers))
+        self.norm = nn.LayerNorm(width)
+        self.out = nn.Linear(width, vocab)
 
     def forward(self, ids, past=None):
         start = 0 if past is None else past[0][0].size(2)

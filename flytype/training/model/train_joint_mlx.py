@@ -10,7 +10,8 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 
-from training.model.key_actions import Alphabet, OUT, RUN, START, UNKNOWN, ROOT, paired_rows
+from training.model.key_actions import Alphabet, OUT, RUN, START, paired_rows
+from training.model.w2_data import base_rows, focused_rows, evidence_data
 
 ABC = Alphabet(json.loads((OUT / "table.json").read_text()))
 VOCAB = len(ABC.tokens)
@@ -155,19 +156,6 @@ def key_loss(params, batch):
     return (ce*active).sum() / active.sum()
 
 
-def base_rows():
-    return [np.load(path, mmap_mode="r") for split in ("train", "extra")
-            for path in sorted(OUT.glob(split+"-*.npy"))]
-
-
-def focused_rows():
-    rows = []
-    for split in ("direct-data", "switch-data"):
-        with np.load((RUN if split == "switch-data" else OUT) / split / "rows.npz") as parts:
-            rows.extend(parts[k] for k in parts.files)
-    return rows
-
-
 def save(params, stage, info):
     dest = RUN / stage
     dest.mkdir(parents=True, exist_ok=True)
@@ -250,34 +238,8 @@ def train_switch():
 
 
 def language_rows(lccc=False):
-    data = ROOT / "data/corpus"
-
-    def sources():
-        for line in (data / "modern.tsv").open():
-            yield line.rstrip().split("\t")[2]
-        for line in (data / "script-labels.jsonl").open():
-            row = json.loads(line)
-            if row["split"] == "train" and "E" in row["mask"]:
-                yield row["target"].lower()
-
-    buckets = {n: [] for n in (8, 16, 24, 32, 48, 64)}
-    for text in sources():
-        if 2 <= len(text) <= 64:
-            width = next(n for n in buckets if n >= len(text))
-            ids = [ABC.ids.get(c, UNKNOWN) for c in text]
-            buckets[width].append([START]+ids+[0]*(width-len(text)))
-    base = [np.asarray(part, np.int16) for part in buckets.values() if part]
-    if not lccc:
-        return base
-    folder = OUT / "causal-data"
-    extra = []
-    for shard in range(2):
-        meta = json.loads((folder / f"train-{shard}.json").read_text())
-        for name, count in meta["buckets"].items():
-            part = np.load(folder / name, mmap_mode="r")
-            assert len(part) == count and meta["split"] == "train"
-            extra.append(part)
-    return base*2 + extra
+    from training.model.w2_data import language_rows as prepare
+    return prepare(ABC, lccc)
 
 
 def language_loss(params, batch, weights=None):
@@ -303,22 +265,10 @@ def train_lccc():
 
 
 def evidence_rows():
-    from training.model import joint_lexicon, key_matches
-    from training.model.key_matches import samples, CACHE, LIMIT
-    from training.model.joint_lexicon import ROOT as lexicon
-    # A fresh FLYTYPE_RUN regenerates switch data, so its evidence caches start empty.
-    if not (CACHE / "entries.npy").exists():
-        key_matches.prepare()
-    if not (lexicon / "entries.npy").exists():
-        joint_lexicon.prepare()
-    rows = []
-    for name, part in samples():
-        english = np.load(CACHE / (name+".npy"), mmap_mode="r")[:, :, 2*LIMIT]
-        phrases = np.load(lexicon / (name+".npy"), mmap_mode="r")
-        rows.append(np.concatenate((part, english[:, None], phrases), axis=1))
-    table = np.load(CACHE / "entries.npy")[:, [0, 1, 6, 7, 8]]
+    rows, entries, phrases = evidence_data()
+    table = entries[:, [0, 1, 6, 7, 8]]
     table[:, :2] /= 8
-    return rows, mx.array(table), mx.array(np.load(lexicon / "entries.npy"))
+    return rows, mx.array(table), mx.array(phrases)
 
 
 def phrase_scores(p, x, h, scores, items, training):

@@ -109,14 +109,23 @@ def encyclopedia():
             yield "wiki-train" if shared else "wiki", doc, text
 
 
-def documents():
+def simplified_chars():
+    # Move this tiny table with the inputs when reproducing the split on Linux.
+    cache = BASE / "simplified.txt"
+    if cache.exists():
+        return cache.read_text().splitlines()
     from training.corpus.poetry import simplifier
-    # Use the same single-character conversion throughout the split and the training pool.
     chars = "".join(map(chr, range(0x4e00, 0xa000)))
     binary = DATA/"simplify"
     result = subprocess.run([binary if binary.exists() else simplifier()], text=True, check=True,
                             input="\n".join(chars), capture_output=True).stdout.splitlines()
-    mapping = {ord(a): b for a, b in zip(chars, result, strict=True) if a != b}
+    cache.write_text("\n".join(result))
+    return result
+
+
+def documents():
+    chars = map(chr, range(0x4e00, 0xa000))
+    mapping = {ord(a): b for a, b in zip(chars, simplified_chars(), strict=True) if a != b}
     for source in (courses, literature, news, encyclopedia):
         for name, doc, text in source():
             yield name, doc, text.translate(mapping)

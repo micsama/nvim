@@ -4,6 +4,7 @@ import Foundation
 @main struct JointProfile {
   static var sample = JointProfile()
   var hint = 0.0, encoder = 0.0, history = 0.0, joint = 0.0, total = 0.0
+  var requested = 0, reused = 0, older = 0, textSteps = 0, skippable = 0
   var other: Double { total - hint - encoder - history - joint }
 
   static func main() {
@@ -44,6 +45,9 @@ import Foundation
           print(name, [v.reduce(0,+)/Double(v.count), v[v.count/2], v[v.count*95/100]]
             .map { ($0*1000).rounded()/1000 })
         }
+        func sum(_ key: KeyPath<Self, Int>) -> Int { part.reduce(0) { $0 + $1[keyPath: key] } }
+        print("history paths", sum(\.requested), "reused", sum(\.reused), "older", sum(\.older),
+              "nonempty steps", sum(\.textSteps), "skippable", sum(\.skippable))
       }
     }
   }

@@ -1,6 +1,63 @@
 # 跨机复训与 INT4 试打
 
-切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。CUDA 流程从已有的 switch-large 按键主干重训，其他电脑还需基础训练输入。个人词表、反馈日志和本地错例不参与同步。
+切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。W2 直接训练按键主干，旧版 CUDA 入口需要已有的 switch-large。个人词表、反馈日志和本地错例不参与同步。
+
+## Round 0.5 W2 在 Linux / WSL 上用 CUDA 复训
+
+W2 的训练入口为 [train_w2.py](../training/model/train_w2.py)，使用已有的 CUDA PyTorch、NumPy、safetensors 环境。语料准备另需 pypinyin 0.55.0 与 pyarrow 23.0.1。下面从 `flytype/` 运行。旧版 `scripts/retrain.sh` 训练的是早期 8 层按键、4 层文字模型。
+
+### 准备输入
+
+- 可以直接复用已有 `private/key-actions` 中的 `table.json`、`hints.json`、`train-*.npy`、`extra-*.npy`、`direct-data/rows.npz`、`causal-data/`、`joint-lexicon/public.tsv`。基础语料还需 `data/corpus/modern.tsv`、`data/corpus/script-labels.jsonl` 与词尾阶段用的 `data/corpus/sources/jieba/jieba-dict.txt`。无需旧的 switch-large 权重。
+- W2 还读取 `private/{domains-v1,everyday}/mix.npz`，以及 `private/key-actions/runs/{clean-switch,w2}/switch-data/rows.npz`。已有同批次文件可以直接复用。前者约 244 万和 164 万个文字窗口，后者为 557,556 和 612,545 个按键窗口。项目同时保留两套模型训练后端，共享 [语料读取、采样权重和词尾样本](../training/model/w2_data.py)。
+- 从原始材料生成时，按 [DATA](DATA.md) 准备公开输入、留出集、模拟个人词和来源清单。Linux 可复用 Mac 上 `python -m training.corpus.course_text` 下载的 `data/corpus/courses/`。在 Mac 上执行 `.venv/bin/python -c 'from training.corpus.course_text import simplified_chars; simplified_chars()'`，连同生成的 `courses/simplified.txt` 一起传输，这样 Linux 无需 Swift。使用同一份新闻和文库快照，避免文章变化。
+
+在未建立缓存的工作区生成数据。以首次发布整词对照时的原始切窗作为留出词筛选依据。旧切窗只用来恢复这份名单，训练用后续清理过的窗口。
+
+```sh
+python -m training.corpus.domain_data freeze
+python -m training.corpus.domain_data mix
+python -m training.corpus.everyday
+git show 4bd3804:flytype/training/corpus/key_switch_data.py > private/w2-reference.py
+PYTHONPATH=. FLYTYPE_RUN=round-0.4 python private/w2-reference.py
+FLYTYPE_RUN=clean-switch python -m training.corpus.key_switch_data
+FLYTYPE_RUN=w2 python -m training.corpus.word_data
+```
+
+### 分阶段训练与导出
+
+```sh
+export FLYTYPE_RUN=w2
+python -u -m training.model.train_w2 keys history lccc domains switch everyday joint phrases qat boundary
+```
+
+每个阶段从上一阶段保存的 safetensors 读取。可从第一个未完成的阶段重跑。八层按键从头训练，`switch` 使用清洗窗口续训后蒸馏第 1、3、6、8 层。`history` 直接训练 W2 所用的 6×384 文字模型。英文和短语缓存首次由 `phrases` 生成，数据改变后需使用新的实验目录。量化感知训练保留浮点主权重，在前向中模拟分组 INT4。最后拟合词尾判断，导出时才压成 INT4。
+
+将 `private/key-actions/runs/w2/transduce-phrases-w2-cuda-qat/` 按原路径传回 Mac。两端应使用相同的 `table.json`、`hints.json` 和 `joint-lexicon/public.tsv`。自检后可按 README 的安装命令更新输入法。
+
+```sh
+bash scripts/build.sh --w2
+d=build/FlyCursor.app/Contents/Resources
+.venv/bin/python debug/context_pairs.py "$d"
+.venv/bin/python debug/bench.py "$d"
+```
+
+`--w2` 展开为 `FLYTYPE_RUN=w2 FLYTYPE_MODEL=transduce-phrases-w2-cuda-qat FLYTYPE_BITS=4 bash scripts/build.sh --check`，包含原生自检。只需迁移这一版时见 [Mac 最小文件清单](../README.md#在另一台-mac-复用当前模型)。以上两条 Python 回放还需要本机的固定开发集和测试集。
+
+单独复测个人词、翻页和选词时，在 Mac 的 `flytype/` 目录用上面构建时生成的原生目标文件。引擎使用临时词表，不写入真实个人记录。
+
+```sh
+xcrun swiftc -O -import-objc-header ime/engine/Decode.h -framework Accelerate \
+  ime/engine/*.swift build/Warm.o build/Joint.o debug/Effort.swift -o build/Effort
+.venv/bin/python -m debug.bench --usage "$d"
+.venv/bin/python -m debug.bench --mixed "$d"
+.venv/bin/python -m debug.bench --english-dict /usr/share/dict/words "$d"
+bash scripts/profile.sh "$d"
+```
+
+词典对照只在临时目录扩充英文提示，使用 macOS 自带词典。计时请等其他批量回放跑完后再开始。分项与样本范围见 [W2 复训记录](results/w2-cuda.md)。
+
+另可单独在训练机用 `python -m debug.cuda_batch keys` 或 `python -m debug.cuda_batch history` 测批量。使用相同数量、相同宽度的真实窗口，计入传输、前向、反向、梯度裁剪和 AdamW 更新，不写入检查点。
 
 ## round-0.5 · Mac 分组复训
 

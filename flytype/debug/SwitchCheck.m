@@ -48,6 +48,51 @@ static BOOL check(NSWindow *window, NSTextView *view, BOOL chinese) {
   return !view.hasMarkedText && [view.string isEqual:(chinese ? @"你好" : @"nihc ")];
 }
 
+// Marked text can still be selected with number keys when the candidate panel
+// is missing. Check WindowServer's on-screen list, without capturing any pixels.
+static BOOL panelOnScreen(void) {
+  NSArray *servers = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"local.inputmethod.Xiaohe"];
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+    kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  for (NSRunningApplication *server in servers) {
+    for (NSDictionary *info in windows) {
+      if ([info[(id)kCGWindowOwnerPID] intValue] != server.processIdentifier ||
+          [info[(id)kCGWindowLayer] integerValue] != NSPopUpMenuWindowLevel ||
+          [info[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+      CGRect rect;
+      if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &rect)
+          && rect.size.width >= 100 && rect.size.height >= 24) return YES;
+    }
+  }
+  return NO;
+}
+
+static BOOL checkPanel(NSWindow *window, NSTextView *view) {
+  if (!selectSource(@"local.inputmethod.Xiaohe.Shuangpin")) return NO;
+  CGKeyCode codes[] = {45, 34, 4, 8, 53}; // nihc, Escape. Never commit a test string.
+  BOOL ok = YES;
+  for (int round = 0; round < 3; ++round) {
+    for (int i = 0; i < 5; ++i) {
+      if (!window.keyWindow) {
+        fprintf(stderr, "Candidate panel check interrupted: test window lost focus\n");
+        return NO;
+      }
+      CGEventRef key = CGEventCreateKeyboardEvent(NULL, codes[i], true);
+      CGEventSetFlags(key, 0);
+      [window sendEvent:[NSEvent eventWithCGEvent:key]];
+      CFRelease(key);
+      pump(0.06);
+      if (i == 3) {
+        BOOL visible = panelOnScreen();
+        printf("round %d marked=%d panel=%d\n", round+1, view.hasMarkedText, visible);
+        ok &= view.hasMarkedText && visible;
+      }
+    }
+  }
+  pump(0.15);
+  return ok && !view.hasMarkedText && !view.string.length && !panelOnScreen();
+}
+
 @interface TimedView : NSTextView
 @property NSTimeInterval markedAt;
 @end
@@ -90,7 +135,7 @@ static BOOL profile(NSWindow *window, TimedView *view) {
         return NO;
       }
       if (i < 14) {
-        if (view.markedAt < start || view.string.length != i+1) return NO;
+        if (view.markedAt < start || view.string.length != (NSUInteger)i+1) return NO;
         [marked addObject:@((view.markedAt-start)*1000)];
         [handled addObject:@((end-start)*1000)];
       }
@@ -120,11 +165,15 @@ int main(int argc, char **argv) {
     BOOL ok = YES;
     @try {
       BOOL timing = argc == 2 && !strcmp(argv[1], "--profile");
-      if (timing) {
+      BOOL panel = argc == 2 && !strcmp(argv[1], "--panel");
+      if (panel) {
+        ok = checkPanel(window, view);
+        puts(ok ? "PASS candidate panel" : "FAIL candidate panel");
+      } else if (timing) {
         ok = profile(window, view);
         puts(ok ? "PASS 270 paced keys" : "FAIL paced input");
       }
-      for (int i = 0; !timing && i < 5; ++i) {
+      for (int i = 0; !timing && !panel && i < 5; ++i) {
         if (!check(window, view, NO) || !check(window, view, YES)) {
           fprintf(stderr, "FAIL switch round %d\n", i + 1);
           ok = NO;

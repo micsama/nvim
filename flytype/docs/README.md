@@ -1,15 +1,17 @@
 # 小鹤前文 · 文档
 
-[安装与使用](../README.md)。本机已安装 0.3.0 MLX 联合版，Git 标签 `flytype/v0.3.0-mlx`。
+[安装与使用](../README.md)。0.3.0 的默认构建对应标签 `flytype/v0.3.0-mlx`。2027-01-01 在 M1 Pro 上换入了 W2 CUDA 复训的 INT4 权重，[构建时指定 W2](RETRAIN.md#分阶段训练与导出)。
 
 > 2026-12-31 重组目录：代码分成 `ime/`、`training/`、`debug/`、`scripts/`，甲和早期实验的代码已删除。存档文档和早期报告里的 `general/`、`cursor/`、`app/` 路径及命令，以 Git 标签 `flytype/pre-restructure` 为准。
 
 ## 现状
+- [W2 CUDA 复训与 M1 Pro 回放](results/w2-cuda.md) 记录本次迁移、训练耗时和新旧模型对比。
 - [版本简史](VERSIONS.md)：每个版本的关键改动、结论和对应提交。讨论时用版本名。
 - [模型架构图](architecture.html)：一张图看懂现在的模型，含逐步示例、束搜索和规模。
 - [本机复训和架构实验](results/mac-mlx.md)：0.3.0 MLX 的完整对照。
 
 ## 方向
+- [W2 之后](W2-NEXT.md) 讨论同码不同前文、连打中途丢词和输入时机。
 - [round-0.5 探索工单](NEXT.md)：给接手 agent 的实验清单、做法和验收口径。
 - [接下来的方向](ROADMAP.md)：已确认的结论和分阶段计划（数据 → 模型 → 交互），含邻键纠错。**优先级以这里为准。**
 - [训练语料现状与补充清单](DATA.md)：语料构成、微博偏差的证据、缺什么、怎么配比、Qwen 能做什么。

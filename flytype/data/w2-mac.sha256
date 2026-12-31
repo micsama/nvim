@@ -1,0 +1,6 @@
+983dc3d99cecd1304af118dedd35191cccd5a99f76702e9f5bf1c5d646362854  private/key-actions/runs/w2/transduce-phrases-w2-cuda-qat/model.safetensors
+147371afb59f5ca9eba9cf95eb3bc1d3f2da152a6472447630078fafb2b0f282  private/key-actions/table.json
+696ff23924f5c2499c82b940b47178ac268766e6f7136b7f927edefd733d342c  private/key-actions/hints.json
+bcbc0c10d15354e7cfbfb09d66279223ea27be3cae2d44e29b83eeda7c3d8d37  private/key-actions/joint-lexicon/public.tsv
+db4b8cca414db4cf487b933d07a0514f77caf44f9f3d392f2bc9d7ba0d511c58  data/corpus/sources/THUOCL/THUOCL-LICENSE
+18ba0984839f85853b29fadaf992f7dba8fd0ca0fbeae34de2b8735222dc7a37  data/corpus/sources/jieba/jieba-LICENSE

@@ -17,6 +17,10 @@ final class CursorModel {
   private let english: [String: Float]
   private let state: OpaquePointer
   private var previous: [String: Int32] = [:]
+  #if JOINT_PROFILE
+  // Count possible reuse beyond the last decode without storing extra KV tensors.
+  private var seenPrefixes = Set<String>()
+  #endif
   private var context: [Int32] = []
   private var bank = 33
 
@@ -86,6 +90,9 @@ final class CursorModel {
 
   func reset() {
     previous.removeAll(keepingCapacity: true)
+    #if JOINT_PROFILE
+    seenPrefixes.removeAll(keepingCapacity: true)
+    #endif
     context = []
     joint_reset(state)
   }
@@ -223,6 +230,7 @@ final class CursorModel {
       previous.removeAll(keepingCapacity: true)
       let parents = history.indices.map { Int32($0-1) }
       #if JOINT_PROFILE
+      seenPrefixes.removeAll(keepingCapacity: true)
       let prefillStart = KeyTiming.now()
       #endif
       guard joint_history(state, data, 0, Int32(start), history, parents,
@@ -262,9 +270,18 @@ final class CursorModel {
         #endif
         guard joint_history(state, data, base, count, live.map(\.token), live.map(\.parent),
                             live.map { previous[$0.text] ?? -1 }) else { return Prediction() }
-      #if JOINT_PROFILE
+        #if JOINT_PROFILE
         JointProfile.sample.history += KeyTiming.ms(historyStart)
-      #endif
+        let misses = live.filter { previous[$0.text] == nil }
+        let older = misses.filter { seenPrefixes.contains($0.text) }.count
+        JointProfile.sample.requested += live.count
+        JointProfile.sample.reused += live.count - misses.count
+        JointProfile.sample.older += older
+        if !misses.isEmpty {
+          JointProfile.sample.textSteps += 1
+          if misses.count == older { JointProfile.sample.skippable += 1 }
+        }
+        #endif
       }
       var scores = [Float](repeating: 0, count: live.count*n)
       #if JOINT_PROFILE
@@ -295,6 +312,9 @@ final class CursorModel {
         }
       }
     }
+    #if JOINT_PROFILE
+    seenPrefixes.formUnion(fresh.keys)
+    #endif
     previous = fresh
     var finals = beams[input.count].sorted { $0.score > $1.score }.prefix(4)
     if let endWeight {

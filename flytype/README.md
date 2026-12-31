@@ -1,8 +1,8 @@
-# 小鹤前文 0.3.0 MLX 联合版
+# 小鹤前文 0.3.0
 
-macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **乙 · 中英联合模型**（`transduce-phrases-lccc-qat`，INT4），支持整句连打、末字只打首键、选定前半句后继续转换。
+macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。默认构建使用 **乙 · 中英联合模型**（`transduce-phrases-lccc-qat`，INT4），支持整句连打、末字只打首键、选定前半句后继续转换。
 
-> 2026-12-31 在 M4 Pro 上完成[本机复训与安装](docs/results/mac-mlx.md)。构建脚本默认导出这一版权重，换模型用 `FLYTYPE_MODEL` 和 `FLYTYPE_BITS`。
+> 2027-01-01 在 RTX 5070 上完成 [W2 复训和 M1 Pro 回放](docs/results/w2-cuda.md)。已有 W2 权重时直接运行 `bash scripts/build.sh --w2`。换电脑请先看[复用当前模型](#在另一台-mac-复用当前模型)或[复训步骤](docs/RETRAIN.md)。[下一步实验](docs/W2-NEXT.md)
 
 [版本简史](docs/VERSIONS.md) · [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [复训](docs/RETRAIN.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
 
@@ -122,12 +122,24 @@ python -m pip install -r requirements.txt
 
 | 用途 | 相对于 `flytype/` 的文件 |
 |---|---|
-| 模型 | `private/key-actions/transduce-phrases-lccc-qat/model.safetensors` |
+| W2 权重 | `private/key-actions/runs/w2/transduce-phrases-w2-cuda-qat/model.safetensors` |
 | 公共中文词条 | `private/key-actions/joint-lexicon/public.tsv` |
 | 动作表及词表 | `private/key-actions/table.json`、`private/key-actions/hints.json` |
 | 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/jieba/jieba-LICENSE` |
 
-然后按[当前模型安装说明](#使用当前模型)执行。
+用 [W2 文件清单](data/w2-mac.sha256) 可以在两台 Mac 间只拷贝这六个文件。以下命令都从 `flytype/` 执行。Git 只带源码和清单，已有独立复训结果时跳过原版文件校验。
+
+```sh
+# 原 Mac 上，可选。把生成的包单独传到新 Mac 的 flytype/ 目录。
+cut -c67- data/w2-mac.sha256 | tar -czf private/w2-mac.tar.gz -T -
+# 新 Mac 上，准备好 .venv 后执行
+tar -xzf w2-mac.tar.gz
+shasum -a 256 -c data/w2-mac.sha256
+bash scripts/build.sh --w2 && bash build/安装小鹤.command
+"$HOME/Library/Input Methods/Xiaohe.app/Contents/MacOS/FlyCursor" --check
+```
+
+最后一行应显示 `transduce-phrases-w2-cuda-qat`。默认 MLX 构建的模型放在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`，用[常规安装命令](#使用当前模型)。
 
 ## 数据与用途
 

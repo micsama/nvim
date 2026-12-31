@@ -12,7 +12,7 @@ MASK, CONT = 0, 1
 
 
 class Denoiser(nn.Module):
-    def __init__(self, abc, size):
+    def __init__(self, abc, size, *, depth=None):
         super().__init__()
         self.abc = abc
         width, layers = SIZES[size]
@@ -21,7 +21,7 @@ class Denoiser(nn.Module):
         self.noise = nn.Linear(1, width)
         self.layers = nn.ModuleList(nn.TransformerEncoderLayer(
             width, width//48, 3*width, dropout=.1, batch_first=True, norm_first=True)
-            for _ in range(layers))
+            for _ in range(layers if depth is None else depth))
         self.norm = nn.LayerNorm(width)
         self.out = nn.Linear(width, len(abc.tokens))
         lookup = torch.zeros(128, 128, dtype=torch.long)

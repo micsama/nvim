@@ -1,5 +1,6 @@
 """X2. Add whole words to a copy of switch-data. Leave the baseline caches alone."""
-from collections import Counter
+import argparse
+from collections import Counter, defaultdict
 import json
 import math
 import random
@@ -97,5 +98,55 @@ def prepare():
           "switch", sum(map(len, arrays.values())))
 
 
+def context_pool():
+    """Collect actual uses of W2 words. Leave training, word targets and probes untouched."""
+    from training.corpus.domain_data import decode
+    from training.corpus.key_switch_data import word_breaker
+
+    cut = word_breaker(DATA/"sources/jieba/jieba-dict.txt")
+    reserved = personal_probes()
+    words = {}
+    for line in (RUN/"word-train.tsv").open():
+        left, keys, word = line.rstrip("\n").split("\t")
+        words[word] = keys, bool(left)
+    found = defaultdict(dict)
+    for source in ("everyday", "domains-v1"):
+        with np.load(OUT.parent/source/"mix.npz") as parts:
+            for bucket, rows in parts.items():
+                for block in decode(rows):
+                    for text in block.splitlines():
+                        if len(text) < 4 or not re.fullmatch("[一-鿿]+", text):
+                            continue
+                        cuts = cut(text)
+                        for i, j in zip(cuts, cuts[1:]):
+                            word = text[i:j]
+                            if i < 2 or word not in words or len(found[word]) >= 2:
+                                continue
+                            left = text[max(0, i-12):i]
+                            if left in found[word] or reserved.search(left+word):
+                                continue
+                            try:
+                                raw = convert(text)["keys"][2*i:2*j]
+                            except (ValueError, KeyError):
+                                continue
+                            keys, _ = words[word]
+                            if keys in (raw, raw[:-1]):
+                                found[word][left] = dict(source=source, style=bucket.split("-")[0],
+                                                         text=text, start=i)
+    stats = Counter()
+    with (RUN/"word-context.jsonl").open("w") as out:
+        for word, (keys, had_prefix) in words.items():
+            stats[had_prefix, len(found[word])] += 1
+            for left, origin in found[word].items():
+                print(json.dumps(dict(left=left, keys=keys, target=word, had_prefix=had_prefix,
+                                      **origin), ensure_ascii=False), file=out)
+    print("had prefix, available contexts (up to two)", stats)
+
+
 if __name__ == "__main__":
-    prepare()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--context-pool", action="store_true", help="audit real contexts for an existing run")
+    if cli.parse_args().context_pool:
+        context_pool()
+    else:
+        prepare()

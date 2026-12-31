@@ -8,6 +8,7 @@ import mlx.nn as nn
 import numpy as np
 
 from training.model import train_joint_mlx as m
+from training.model.key_actions import ROOT, UNKNOWN
 
 BENCH = ("benchmark-v1/joint-dev.jsonl",)
 DOMAINS = BENCH + ("domains-v1/dev.jsonl",)
@@ -24,7 +25,7 @@ def evaluate_history(name, paths=BENCH):
         if len(raw) % 2:
             continue
         assert len(raw) == 2*len(text)
-        seq = [m.ABC.ids.get(c, m.UNKNOWN) for c in left+text]
+        seq = [m.ABC.ids.get(c, UNKNOWN) for c in left+text]
         codes = [m.ABC.code(raw, i) for i in range(0, len(raw), 2)]
         groups[row["group"]].append(([m.START]+seq[:-1], [0]*len(left)+seq[len(left):],
                                      [0]*len(left)+codes))
@@ -74,7 +75,7 @@ def mixed_rows(technical):
     # Hold out the same text and new-term probes as for the dialogue shards.
     by_length = defaultdict(list)
     seen = set()
-    corpus = m.ROOT / "data/corpus"
+    corpus = ROOT / "data/corpus"
     for line in (corpus / "tech/train.jsonl").open():
         text = json.loads(line)["text"]
         if not (3 <= len(text) <= 24) or text in seen or data.overlaps(text):
@@ -130,27 +131,9 @@ def lccc(source):
 
 
 def domains(seed, sources=(("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")), tag="domains-v1"):
-    # Mix domains inside each length bucket. Every row runs once, including wiki.
-    shares = {"chat": 10, "community": 2, "lccc": 10, "wiki": 22, "news": 14,
-              "course": 14, "mdn": 10, "v2ex": 12, "literature": 2, "idiom": 4}
-    corpora = ["domains-v1"]
-    rate = .00025
-    if tag == "everyday":
-        corpora.append("everyday")
-        shares.update(office=12, home=8, device=10, software=10, shop=6, reviews=4)
-        rate = .00015
-    groups = list(shares)
-    counts = np.zeros(len(groups))
-    buckets = defaultdict(list)
-    for corpus in corpora:
-        with np.load(m.OUT.parent/corpus/"mix.npz") as parts:
-            for key, values in parts.items():
-                group, width = key.split("-")
-                i = groups.index(group)
-                counts[i] += np.count_nonzero(values[:, 1:])
-                buckets[width].append(np.pad(values, ((0, 0), (1, 0)), constant_values=i))
-    rows = [np.concatenate(parts) for parts in buckets.values()]
-    weights = mx.array(list(shares.values())) / mx.array(counts, dtype=mx.float32) * (counts.sum()/sum(shares.values()))
+    from training.model.w2_data import domain_rows
+    rows, weights, rate = domain_rows(tag)
+    weights = mx.array(weights)
 
     def loss(params, batch):
         return m.language_loss(params, batch[:, 1:], weights[batch[:, 0]])

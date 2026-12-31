@@ -2,8 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
+if [[ $# == 1 && "$1" == "--w2" ]]; then
+  export FLYTYPE_RUN=w2 FLYTYPE_MODEL=transduce-phrases-w2-cuda-qat FLYTYPE_BITS=4
+  set -- --check
+fi
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" && "$1" != "--phrase-trial" && "$1" != "--int4-trial" ) ]]; then
-  echo "Usage: bash scripts/build.sh [--check | --phrase-trial | --int4-trial]" >&2
+  echo "Usage: bash scripts/build.sh [--check | --w2 | --phrase-trial | --int4-trial]" >&2
   exit 2
 fi
 cp ime/assets/{readings.json,pypinyin-LICENSE} build/

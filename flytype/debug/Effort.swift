@@ -6,6 +6,7 @@ import Foundation
 @main struct Effort {
   static func main() {
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    let trajectory = CommandLine.arguments.contains("--trajectory")
     guard let engine = CursorEngine(root: root) else { smokeFailure("model load") }
     while let line = readLine() {
       let fields = line.components(separatedBy: "\t")
@@ -13,8 +14,19 @@ import Foundation
       engine.clear()
       engine.setCaretPrefix(fields[0])
       let raw = fields[1]
-      for key in raw { _ = engine.handle(String(key)) }
       let answers = Set(fields.dropFirst(2))
+      // Compare completed syllables and the actual stopping point only.
+      // A flip from a wrong interpretation to a correct one is not a regression.
+      var previous = 0, regressions = 0
+      for (i, key) in raw.enumerated() {
+        _ = engine.handle(String(key))
+        if trajectory && (i % 2 == 1 || i + 1 == raw.count) {
+          let top = engine.frame.items.first?.text ?? ""
+          let correct = answers.map { top.commonPrefix(with: $0).count }.max() ?? 0
+          if correct < previous { regressions += 1 }
+          previous = correct
+        }
+      }
       let first = engine.frame.items.first.map { answers.contains($0.text) } ?? false
       var chosen = "", tabs = 0, picks = 0, committed = ""
       while engine.frame.composing {
@@ -33,7 +45,9 @@ import Foundation
           tabs += 1
         } else { break }
       }
-      print(raw.count, committed.count, first ? 1 : 0, picks, tabs, answers.contains(committed) ? 1 : 0)
+      var row = [raw.count, committed.count, first ? 1 : 0, picks, tabs, answers.contains(committed) ? 1 : 0]
+      if trajectory { row.append(regressions) }
+      print(row.map(String.init).joined(separator: " "))
     }
   }
 }
