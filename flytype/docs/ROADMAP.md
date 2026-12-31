@@ -81,7 +81,14 @@
    - 官方写法带空格或符号：MacBook Pro、VS Code、Node.js、iPhone 7；
    - 统计出的写法不规范：APP → App、DDOS → DDoS、HIDPI → HiDPI。
 
-**引擎侧。** 导出时把这张表写进 `joint.json`，英文候选上屏前查表替换。用户自己按 Shift 打了大写的，保留原样。上屏后马上改回小写的，记进个人词库，下次不再改写这个词。
+**引擎侧。** 导出时把这张表写进 `joint.json`，英文候选上屏前查表替换。带空格的写法（MacBook Pro）只靠这张表，不让模型学。以下情况一律原样输出：
+
+- 按回车（现在回车就是提交原始按键，`CursorEngine.swift` 的 `return` 分支）；
+- Caps Lock 打开（系统直接处理，不经过组字）；
+- 用户自己按 Shift 打了大写；
+- 前后没有中文：只有英文挨着中文（前文末尾是汉字，或者这次的组字里有汉字）时才改写。命令行里打 `python main.py` 前后都没有中文，不会变成 Python。终端和编辑器（Terminal、iTerm2、Ghostty、Neovide 等）再默认整个关掉，作为第二道保险。
+
+上屏后马上改回小写的，记进个人词库，下次不再改写这个词。
 
 ## 版本与记录
 
