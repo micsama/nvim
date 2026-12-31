@@ -1,4 +1,4 @@
-"""Replay rare words with their original neighbours, or technical clauses with literal English."""
+"""Convert public text into full and final-initial training examples."""
 import argparse
 from collections import Counter
 import json
@@ -6,8 +6,9 @@ import random
 
 import numpy as np
 
-from training.corpus.domain_data import ABC, decode
-from training.corpus.key_switch_data import DATA, DEST, held_switch_keys, word_breaker
+from training.corpus import benchmark
+from training.corpus.domain_data import ABC, decode, training_idioms
+from training.corpus.key_switch_data import DATA, DEST, held_switch_keys, personal_probes, word_breaker
 from training.corpus.prepare import convert
 from training.model.key_actions import OUT, add
 
@@ -63,14 +64,35 @@ def engineering():
             continue
 
 
+def rehearsal():
+    # Keep one fifth of the key groups out of the extra practice, including homophones.
+    terms = dict(training_idioms())
+    codes = sorted({k[:-1] for k in terms.values()})
+    reserved = set(random.Random(206).sample(codes, len(codes)//5))
+    for row in map(json.loads, (OUT.parent/"domains-v1/proverbs.jsonl").open()):
+        reserved.update((row["keys"], row["keys"][:-1]))
+    terms = {word: k for word, k in terms.items() if k not in reserved and k[:-1] not in reserved}
+    for word, keys in terms.items():
+        yield "", keys, word
+
+    seen = set()
+    for source in ("domains-v1", "everyday"):
+        for word, sentence in benchmark.matches(terms, texts(source)):
+            left = sentence.rpartition(word)[0][-12:]
+            if len(left) >= 2 and (left, word) not in seen:
+                seen.add((left, word))
+                yield left, terms[word], word
+
+
 def prepare(base, samples):
     held = held_switch_keys()
     for path in (OUT/"runs/w2/words.jsonl", OUT.parent/"everyday/daily.jsonl"):
         for row in map(json.loads, path.open()):
             held.update((row["keys"], row["keys"][:-1]))
+    reserved = personal_probes()
     buckets = {}
     for left, keys, target in samples:
-        if keys in held or keys[:-1] in held:
+        if keys in held or keys[:-1] in held or reserved.search(left+target):
             continue
         try:
             add(buckets, "switch", ABC, left, keys, target)
@@ -90,7 +112,8 @@ def prepare(base, samples):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", choices=["tail", "engineering"])
+    choices = {"tail": tail, "engineering": engineering, "rehearsal": rehearsal}
+    parser.add_argument("source", choices=choices)
     parser.add_argument("--base", default="clean-switch")
     args = parser.parse_args()
-    prepare(args.base, tail() if args.source == "tail" else engineering())
+    prepare(args.base, choices[args.source]())

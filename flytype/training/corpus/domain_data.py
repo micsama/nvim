@@ -63,6 +63,20 @@ def sayings():
             yield line.split()[0]
 
 
+def training_idioms():
+    """Only aligned dictionary entries actually present in the training partition."""
+    with np.load(DEST/"mix.npz") as mix:
+        training = {s for k in mix.files if k.startswith("idiom-")
+                    for block in decode(mix[k]) for s in block.splitlines()}
+    for word in sorted(({w for w, _ in idioms()} | set(sayings())) & training):
+        try:
+            keys = convert(word)["keys"]
+            ABC.align("", keys, word)
+        except ValueError:
+            continue
+        yield word, keys
+
+
 def clauses(text):
     for s in re.split(r"[，。；！？、：“”「」『』…\n,;:!?]+", text):
         s = s.strip()

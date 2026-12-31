@@ -11,9 +11,9 @@ import numpy as np
 
 from training.corpus import benchmark
 from training.corpus.course_text import BASE
-from training.corpus.domain_data import ABC, DEST, decode, idioms, previous, sayings
+from training.corpus.domain_data import ABC, DEST, decode, previous, training_idioms
 from training.model.key_actions import ROOT, START
-from training.corpus.prepare import convert, encode
+from training.corpus.prepare import encode
 
 
 def audit():
@@ -45,15 +45,7 @@ def audit():
 
 def recall():
     # Deliberately seen phrases measure memorization and never count as held-out.
-    with np.load(DEST/"mix.npz") as mix:
-        training = {s for k in mix.files if k.startswith("idiom-")
-                    for block in decode(mix[k]) for s in block.splitlines()}
-    for word in sorted(({w for w, _ in idioms()} | set(sayings())) & training):
-        try:
-            keys = convert(word)["keys"]
-            ABC.align("", keys, word)
-        except ValueError:
-            continue
+    for word, keys in training_idioms():
         yield dict(group="seen-long" if len(word) > 4 else "seen-short",
                    keys=keys, left="", targets=[word])
 

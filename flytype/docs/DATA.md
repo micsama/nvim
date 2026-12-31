@@ -18,11 +18,13 @@ FLYTYPE_RUN=w2 python -m training.corpus.word_data
 python -m training.corpus.engineering
 FLYTYPE_RUN=w3 python -m training.corpus.context_data tail --base w2
 FLYTYPE_RUN=w4 python -m training.corpus.context_data engineering --base w3
+FLYTYPE_RUN=w5 python -m training.corpus.context_data rehearsal --base w4
 ```
 
 - W2 在 557,556 条 clean-switch 输入上增加 54,989 条整词样本。按键训练的可见前文和目标一起查重，排除模拟个人词。同时保留 X2 的 2,000 个整词验证目标。
 - W3 在 W2 上叠加 D3。先在 domains-v1 和 everyday 训练侧按词切分。每个出现 2～19 次的普通词等概率保留一个真实出处，从原句确定读音。目标取词本身或带上相邻一个词，前文只用同句内容或留空。61,922 组全码和末字半码，共 123,844 条。
 - W4 在 W3 上叠加 D4。再加 125,555 条工程输入。中文全码、半码各 44,941 条，混输 19,432 条全码，末尾为汉字的另有 16,241 条半码。只省汉字韵母，英文字母不截断。
+- W5 用 [D5 对照](results/round-0.5.md#d5--模型能记住看过的成语吗) 的同一批成语和俗语。只从文字训练分区选词。每词的全码与末字半码留在一起，补上在原句中出现时的前文，再交给正常联合训练。
 
 ## everyday · 日常书面语
 
