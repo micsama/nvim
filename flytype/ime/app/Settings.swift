@@ -7,58 +7,6 @@ struct SettingsScope {
   var about: String?
 }
 
-/// Hue around the disc, saturation outwards.
-private final class ColorWheel: NSView {
-  var color: Int? { didSet { if oldValue != color { needsDisplay = true } } }
-  var pick: ((Int) -> Void)?
-  override var intrinsicContentSize: NSSize { NSSize(width: 136, height: 136) }
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override var mouseDownCanMoveWindow: Bool { false }
-  private var radius: CGFloat { min(bounds.width, bounds.height) / 2 - 8 }
-  private func shade(_ hue: CGFloat, _ saturation: CGFloat) -> NSColor {
-    NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation, brightness: 0.95, alpha: 1)
-  }
-  override func draw(_ dirtyRect: NSRect) {
-    let mid = NSPoint(x: bounds.midX, y: bounds.midY)
-    NSColor.quaternaryLabelColor.setFill()
-    NSBezierPath(ovalIn: NSRect(x: mid.x, y: mid.y, width: 0, height: 0).insetBy(dx: -radius - 7, dy: -radius - 7)).fill()
-    let step: CGFloat = 9
-    let n = Int(radius / step)
-    for row in -n...n {
-      for column in -n...n {
-        let x = CGFloat(column) * step, y = CGFloat(row) * step
-        let distance = hypot(x, y)
-        guard distance <= radius else { continue }
-        shade(Self.hue(x, y), distance / radius).setFill()
-        NSBezierPath(ovalIn: NSRect(x: mid.x + x - 3, y: mid.y + y - 3, width: 6, height: 6)).fill()
-      }
-    }
-    guard let color, let c = paint(color).usingColorSpace(.sRGB) else { return }
-    let a = c.hueComponent * 2 * .pi, d = c.saturationComponent * radius
-    let knob = NSBezierPath(
-      ovalIn: NSRect(x: mid.x + cos(a) * d - 9, y: mid.y + sin(a) * d - 9, width: 18, height: 18))
-    c.setFill()
-    knob.fill()
-    knob.lineWidth = 3
-    NSColor.white.setStroke()
-    knob.stroke()
-    let ring = NSBezierPath(ovalIn: knob.bounds.insetBy(dx: -1.5, dy: -1.5))
-    NSColor.black.withAlphaComponent(0.25).setStroke()
-    ring.stroke()
-  }
-  private static func hue(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
-    let a = atan2(y, x) / (2 * .pi)
-    return a < 0 ? a + 1 : a
-  }
-  private func choose(_ event: NSEvent) {
-    let p = convert(event.locationInWindow, from: nil)
-    let x = p.x - bounds.midX, y = p.y - bounds.midY
-    pick?(hex(shade(Self.hue(x, y), min(1, hypot(x, y) / radius))))
-  }
-  override func mouseDown(with event: NSEvent) { choose(event) }
-  override func mouseDragged(with event: NSEvent) { choose(event) }
-}
-
 /// A small wallpaper with text behind the sample, so transparency is visible.
 private final class SampleBack: NSView {
   var dark = false { didSet { if oldValue != dark { needsDisplay = true } } }
@@ -178,24 +126,23 @@ final class SettingsPanel: NSObject {
   private let panel = NSPanel(
     contentRect: NSRect(x: 0, y: 0, width: 400, height: 640),
     styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: true)
-  private let wheel = ColorWheel()
   private let sample = CandidateSample()
   private let back = SampleBack()
-  private let follow = Toggle()
+  private let palettes = NSSegmentedControl()
+  private var sliders: [(slider: TrackSlider, path: WritableKeyPath<Look, Double>)] = []
   private let materials = NSSegmentedControl()
-  private var sliders: [(slider: TrackSlider, value: NSTextField, path: WritableKeyPath<Look, Double>, unit: String)] = []
+  private let motions = NSSegmentedControl()
+  private let charms = NSSegmentedControl()
+  private let surfaceTitle = NSTextField(labelWithString: "")
+  private let motionTitle = NSTextField(labelWithString: "")
   private var built = false
   private var scope = SettingsScope()
   private let tabs = NSSegmentedControl(
     labels: ["外观", "词库与记录"], trackingMode: .selectOne, target: nil, action: nil)
   private let looks = NSStackView()
   private let general = NSStackView()
-  // Only shown while the icon is not followed.
-  private var manual: NSStackView?
-  private let tone = NSSegmentedControl(
-    labels: ["自动", "浅色", "深色"], trackingMode: .selectOne, target: nil, action: nil)
   private var top: NSLayoutConstraint?
-  private var tones: (near: NSColor, far: NSColor) = (.controlAccentColor, .controlAccentColor)
+  private var tint = NSColor.controlAccentColor
   private let learning = Toggle()
   private let forget = NSButton(title: "", target: nil, action: nil)
   private var latest: (keys: String, text: String)?
@@ -203,10 +150,6 @@ final class SettingsPanel: NSObject {
   private let recent = NSTextField(labelWithString: "")
   private let status = NSTextField(wrappingLabelWithString: "")
   private let about = NSTextField(wrappingLabelWithString: "")
-
-  private static let swatches = [
-    0xF24B5B, 0xF58A2E, 0xF2C230, 0x3CC46B, 0x22B8B0, 0x2C8CF4, 0x7A67F0, 0xE667B5,
-  ]
 
   /// Switching applications while the page is open moves it to the new one.
   func follow(_ scope: SettingsScope) {
@@ -256,31 +199,31 @@ final class SettingsPanel: NSObject {
     field.textColor = .secondaryLabelColor
     field.preferredMaxLayoutWidth = width
   }
+  private func choice(_ control: NSSegmentedControl, _ labels: [String], _ name: String, _ action: Selector) {
+    control.segmentCount = labels.count
+    for (i, label) in labels.enumerated() { control.setLabel(label, forSegment: i) }
+    control.trackingMode = .selectOne
+    control.segmentDistribution = .fillProportionally
+    control.target = self
+    control.action = action
+    control.setAccessibilityLabel(name)
+  }
+
   private func slider(
-    _ name: String, _ path: WritableKeyPath<Look, Double>, _ range: ClosedRange<Double>, _ unit: String,
-    track: @escaping (NSRect) -> Void
+    _ name: String, _ path: WritableKeyPath<Look, Double>, track: @escaping (NSRect) -> Void
   ) -> NSStackView {
     let slider = TrackSlider()
-    slider.minValue = range.lowerBound
-    slider.maxValue = range.upperBound
+    slider.minValue = 0
+    slider.maxValue = 1
     slider.target = self
     slider.action = #selector(slide(_:))
     slider.tag = sliders.count
     slider.track = track
     slider.setAccessibilityLabel(name)
-    let title = NSTextField(labelWithString: name)
-    title.widthAnchor.constraint(equalToConstant: 58).isActive = true
-    let value = NSTextField(labelWithString: "")
-    value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-    value.textColor = .secondaryLabelColor
-    value.alignment = .right
-    value.widthAnchor.constraint(equalToConstant: 38).isActive = true
-    sliders.append((slider, value, path, unit))
-    let line = NSStackView(views: [title, slider, value])
-    line.spacing = 8
-    return line
+    slider.widthAnchor.constraint(equalToConstant: 220).isActive = true
+    sliders.append((slider, path))
+    return row(NSTextField(labelWithString: name), slider)
   }
-  private func blend(_ colors: [NSColor], in bar: NSRect) { NSGradient(colors: colors)?.draw(in: bar, angle: 0) }
 
   private func build() {
     built = true
@@ -303,108 +246,53 @@ final class SettingsPanel: NSObject {
     back.layer?.borderWidth = 0.5
     back.layer?.borderColor = CGColor(gray: 0.5, alpha: 0.3)
     back.addSubview(sample)
+    back.addSubview(sample.charm)
     sample.translatesAutoresizingMaskIntoConstraints = false
-    sample.centerXAnchor.constraint(equalTo: back.centerXAnchor).isActive = true
+    // Grows to the right as words change, like the real one.
+    sample.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: 52).isActive = true
     sample.centerYAnchor.constraint(equalTo: back.centerYAnchor).isActive = true
 
-    wheel.pick = { Look.current.custom = $0 }
-    follow.target = self
-    follow.action = #selector(followIcon(_:))
-    follow.setAccessibilityLabel("颜色和深浅跟随应用图标")
-    let dots = [0, 4].map { start in
-      let line = NSStackView(
-        views: Self.swatches[start..<(start + 4)].map { value in
-          let b = NSButton(title: "", target: self, action: #selector(swatch(_:)))
-          b.isBordered = false
-          b.tag = value
-          b.wantsLayer = true
-          b.layer?.backgroundColor = vivid(value)
-          b.layer?.cornerRadius = 13
-          b.layer?.borderWidth = 1
-          b.layer?.borderColor = CGColor(gray: 0.5, alpha: 0.35)
-          b.setAccessibilityLabel(String(format: "颜色 %06X", value))
-          b.widthAnchor.constraint(equalToConstant: 26).isActive = true
-          b.heightAnchor.constraint(equalToConstant: 26).isActive = true
-          return b
-        })
-      line.distribution = .equalSpacing
-      return line
-    }
-    tone.target = self
-    tone.action = #selector(pickTone(_:))
-    tone.segmentDistribution = .fillEqually
-    tone.setAccessibilityLabel("深浅")
-    let side = column(dots + [NSStackView(views: [tone])], spacing: 14)
-    tone.widthAnchor.constraint(equalToConstant: 190).isActive = true
-    side.widthAnchor.constraint(equalToConstant: 190).isActive = true
-    let colors = NSStackView(views: [wheel, side])
-    colors.spacing = 18
-    manual = colors
-    let palette = Card(
+    choice(palettes, Palette.allCases.map(\.name), "颜色", #selector(pickPalette(_:)))
+    choice(materials, Material.choices.map(\.name), "质感", #selector(pickMaterial(_:)))
+    choice(motions, Motion.allCases.map(\.name), "动效", #selector(pickMotion(_:)))
+    choice(charms, CharmView.choices.map { $0.isEmpty ? "无" : $0 }, "挂件", #selector(pickCharm(_:)))
+    materials.widthAnchor.constraint(equalToConstant: 344).isActive = true
+    let color = Card(
       column(
         [
-          row(NSTextField(labelWithString: "颜色和深浅跟随应用图标"), follow), colors, rule(),
-          slider("饱和度", \.saturation, Look.saturationRange, "%") { [unowned self] bar in
-            let c = tones.near.usingColorSpace(.sRGB) ?? tones.near
-            blend(
-              [
-                NSColor(hue: c.hueComponent, saturation: 0.15, brightness: 0.75, alpha: 1),
-                NSColor(hue: c.hueComponent, saturation: 1, brightness: 0.95, alpha: 1),
-              ], in: bar)
+          row(NSTextField(labelWithString: "颜色"), palettes), rule(),
+          slider("浓淡", \.depth) { [unowned self] bar in
+            NSGradient(colors: [tint.withAlphaComponent(0.05), tint])?.draw(in: bar, angle: 0)
           },
-          slider("底色浓度", \.tint, Look.tintRange, "%") { [unowned self] bar in
-            blend([tones.near.withAlphaComponent(0), tones.near.withAlphaComponent(0.8)], in: bar)
-          },
-          slider("颜色渐变", \.gradient, Look.gradientRange, "%") { [unowned self] bar in
-            blend([tones.near, tones.far], in: bar)
-          },
-          slider("渐变方向", \.angle, Look.angleRange, "°") { _ in },
         ], spacing: 10))
-
-    materials.segmentCount = Material.choices.count
-    for (i, m) in Material.choices.enumerated() { materials.setLabel(m.name, forSegment: i) }
-    materials.trackingMode = .selectOne
-    materials.segmentDistribution = .fillEqually
-    materials.target = self
-    materials.action = #selector(material(_:))
-    materials.setAccessibilityLabel("材质")
     let surface = Card(
       column(
         [
-          NSStackView(views: [materials]),
-          slider("不透明度", \.opacity, Look.opacityRange, "%") { [unowned self] bar in
-            NSColor.labelColor.withAlphaComponent(0.16).setFill()
-            for x in 0...Int(bar.width / 5) {
-              for y in 0...3 where (x + y) % 2 == 0 {
-                NSRect(x: bar.minX + CGFloat(x) * 5, y: bar.minY + CGFloat(y) * 5, width: 5, height: 5).fill()
-              }
-            }
-            blend([tones.near.withAlphaComponent(0.05), tones.near], in: bar)
+          surfaceTitle, NSStackView(views: [materials]), rule(),
+          slider("通透", \.clear) { bar in
+            let ink = NSColor.labelColor
+            NSGradient(colors: [ink.withAlphaComponent(0.45), ink.withAlphaComponent(0.02)])?.draw(in: bar, angle: 0)
           },
-          slider("文字清晰", \.clarity, Look.clarityRange, "%") { [unowned self] bar in
-            blend([NSColor.labelColor.withAlphaComponent(0.05), NSColor.labelColor.withAlphaComponent(0.55)], in: bar)
-          },
-          slider("颗粒", \.grain, Look.grainRange, "%") { bar in
+          slider("颗粒", \.grain) { bar in
             guard let ctx = NSGraphicsContext.current?.cgContext, let noise = Wash.noise else { return }
-            // Fade in from the left with a few strips. This is only a preview.
+            // Fades in from the left with a few strips. This is only a preview.
             for i in 0..<20 {
-              let strip = NSRect(
-                x: bar.minX + bar.width * CGFloat(i) / 20, y: bar.minY, width: bar.width / 20 + 0.5,
-                height: bar.height)
               ctx.saveGState()
-              ctx.clip(to: strip)
+              ctx.clip(to: NSRect(
+                x: bar.minX + bar.width * CGFloat(i) / 20, y: bar.minY, width: bar.width / 20 + 0.5,
+                height: bar.height))
               ctx.setAlpha(CGFloat(i) / 20)
               ctx.draw(noise, in: NSRect(x: 0, y: 0, width: noise.width / 2, height: noise.height / 2))
               ctx.restoreGState()
             }
           },
-          slider("颗粒粗细", \.coarse, Look.coarseRange, "×") { _ in },
         ], spacing: 10))
-    materials.widthAnchor.constraint(equalToConstant: 344).isActive = true
-    sliders[4].slider.toolTip = "只用于液态玻璃，越低越能看清后面的内容"
-
-    let reset = NSButton(title: "恢复默认", target: self, action: #selector(reset(_:)))
-    for view in [back, surface, palette, reset] as [NSView] { looks.addArrangedSubview(view) }
+    let motion = Card(
+      column(
+        [
+          row(motionTitle, motions), rule(), row(NSTextField(labelWithString: "挂件"), charms),
+        ], spacing: 10))
+    for view in [back, color, surface, motion] as [NSView] { looks.addArrangedSubview(view) }
     looks.orientation = .vertical
     looks.alignment = .centerX
     looks.spacing = 12
@@ -497,34 +385,39 @@ final class SettingsPanel: NSObject {
 
   @objc private func sync() {
     let look = Look.current
-    wheel.color = look.custom
-    follow.state = look.custom == nil ? .on : .off
-    tone.selectedSegment = look.tone.rawValue
-    if let manual, manual.isHidden != (look.custom == nil) {
-      manual.isHidden = look.custom == nil
-      fit()
-    }
+    palettes.selectedSegment = Palette.allCases.firstIndex(of: look.palette) ?? 0
     materials.selectedSegment = Material.choices.firstIndex(of: look.material) ?? 0
-    for row in sliders {
-      let v = look[keyPath: row.path]
-      row.slider.doubleValue = v
-      row.value.stringValue =
-        row.unit == "%" ? "\(Int((v * 100).rounded()))%"
-        : row.unit == "°" ? "\(Int(v.rounded()))°" : String(format: "%.1f×", v)
-    }
-    sliders[3].slider.isEnabled = look.gradient > 0
-    sliders[4].slider.isEnabled = look.material.effective == .glass
-    sliders[7].slider.isEnabled = look.grain > 0
-    sliders[5].slider.isEnabled = look.material.effective != .solid
+    motions.selectedSegment = Motion.allCases.firstIndex(of: look.motion) ?? 0
+    charms.selectedSegment = CharmView.choices.firstIndex(of: look.charm) ?? 0
+    surfaceTitle.stringValue = Material.allowed ? "质感" : "质感（系统已降低透明度，显示为纯色）"
+    motionTitle.stringValue = Motion.allowed ? "动效" : "动效（系统已关闭）"
     let skin = HostTheme.adaptive(appearance: panel.effectiveAppearance, accent: scope.accent)
     back.dark = skin.dark
     sample.show(skin)
-    tones = (paint(skin.selection), paint(Wash.turn(skin.selection, by: 70)))
-    for row in sliders { row.slider.needsDisplay = true }
+    tint = paint(skin.selection)
+    for (slider, path) in sliders {
+      slider.doubleValue = look[keyPath: path]
+      slider.isEnabled = path == \.depth || Material.allowed && (path == \.grain || look.material != .solid)
+      slider.needsDisplay = true
+    }
     syncGeneral()
   }
-  @objc private func pickTone(_ sender: NSSegmentedControl) {
-    Look.current.tone = Tone(rawValue: sender.selectedSegment) ?? .auto
+  @objc private func pickPalette(_ sender: NSSegmentedControl) {
+    Look.current.palette = Palette.allCases[sender.selectedSegment]
+  }
+  @objc private func pickMaterial(_ sender: NSSegmentedControl) {
+    Look.current.material = Material.choices[sender.selectedSegment]
+  }
+  @objc private func pickMotion(_ sender: NSSegmentedControl) {
+    Look.current.motion = Motion.allCases[sender.selectedSegment]
+    sample.demo()
+  }
+  @objc private func pickCharm(_ sender: NSSegmentedControl) {
+    Look.current.charm = CharmView.choices[sender.selectedSegment]
+    sample.demo()
+  }
+  @objc private func slide(_ sender: NSSlider) {
+    Look.current[keyPath: sliders[sender.tag].path] = sender.doubleValue
   }
   @objc private func toggleLearning(_ sender: Toggle) {
     PersonalLexicon.live.enabled = sender.state == .on
@@ -546,15 +439,4 @@ final class SettingsPanel: NSObject {
       NSWorkspace.shared.open(log.folder)
     } catch { NSAlert(error: error).runModal() }
   }
-  @objc private func followIcon(_ sender: Toggle) {
-    Look.current.custom = sender.state == .on ? nil : Self.swatches[5]
-  }
-  @objc private func swatch(_ sender: NSButton) { Look.current.custom = sender.tag }
-  @objc private func material(_ sender: NSSegmentedControl) {
-    Look.current.material = Material.choices[sender.selectedSegment]
-  }
-  @objc private func slide(_ sender: NSSlider) {
-    Look.current[keyPath: sliders[sender.tag].path] = sender.doubleValue
-  }
-  @objc private func reset(_ sender: Any) { Look.current = Look() }
 }

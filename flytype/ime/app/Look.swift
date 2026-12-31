@@ -1,27 +1,29 @@
 import AppKit
 
-/// Appearance the user can tune. Every value is clamped to a range that stays readable.
+/// What the user chooses: color, surface and motion. Everything else is tuned here once.
 struct Look: Codable, Equatable {
+  var palette = Palette.app
+  var depth = 0.5  // How strong the color is. The middle is the tuned default.
   var material = Material.glass
-  var custom: Int?  // nil follows the application icon.
-  var tone = Tone.auto  // Only used with a custom color.
-  var saturation = 1.0
-  var tint = 0.16
-  var gradient = 0.5
-  var angle = 20.0
-  var opacity = 0.7
-  var clarity = 0.6  // Base coat, plus a faint soft edge on the text.
-  var grain = 0.0
-  var coarse = 1.0
+  var clear = 0.5  // How much of what is behind shows through. The middle is the tuned default.
+  var grain = 0.0  // Lies on top of any material.
+  var motion = Motion.lively
+  var charm = ""
 
-  static let saturationRange = 0.4...1.5
-  static let tintRange = 0.0...0.45
-  static let gradientRange = 0.0...1.0
-  static let angleRange = 0.0...360.0
-  static let opacityRange = 0.3...1.0
-  static let clarityRange = 0.0...1.0
-  static let grainRange = 0.0...1.0
-  static let coarseRange = 1.0...2.0
+  var saturation: Double { 0.5 + depth }
+  var tint: Double { 0.32 * depth }
+  static let opacity = 0.7  // Clear glass only.
+  static let edge: Float = 0.42  // A faint soft edge on the text.
+  /// How opaque the coat of the window color is on this surface.
+  func coat(_ surface: Material, dark: Bool) -> Double {
+    let more = 0.5 - clear
+    switch surface {
+    case .glass: return 0.33 + more * 0.6
+    case .soft: return (dark ? 0.55 : 0.65) + more * 0.6
+    case .frosted: return 0.55 + more * 0.8
+    case .solid: return 1
+    }
+  }
 
   static let changed = Notification.Name("FlyLookChanged")
   // One domain for the trial and the input method, so a look tuned in either applies to both.
@@ -51,40 +53,28 @@ struct Look: Codable, Equatable {
     NotificationCenter.default.post(name: changed, object: nil)
   }
   private var clamped: Look {
-    func fit(_ v: Double, _ r: ClosedRange<Double>) -> Double { min(r.upperBound, max(r.lowerBound, v)) }
     var l = self
-    l.custom = custom.map { $0 & 0xFFFFFF }
-    l.saturation = fit(saturation, Self.saturationRange)
-    l.tint = fit(tint, Self.tintRange)
-    l.gradient = fit(gradient, Self.gradientRange)
-    l.angle = fit(angle, Self.angleRange)
-    l.opacity = fit(opacity, Self.opacityRange)
-    l.clarity = fit(clarity, Self.clarityRange)
-    l.grain = fit(grain, Self.grainRange)
-    l.coarse = fit(coarse, Self.coarseRange)
+    for path in [\Look.depth, \.clear, \.grain] { l[keyPath: path] = min(1, max(0, self[keyPath: path])) }
+    if !CharmView.choices.contains(charm) { l.charm = "" }
     return l
   }
 }
 
 extension Look {
-  // A field missing from an older save keeps its default instead of discarding the rest.
+  // Read one by one, so a missing or outdated field keeps its default instead of discarding the rest.
   init(from decoder: Decoder) throws {
     self.init()
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    material = try c.decodeIfPresent(Material.self, forKey: .material) ?? material
-    custom = try c.decodeIfPresent(Int.self, forKey: .custom)
-    tone = try c.decodeIfPresent(Tone.self, forKey: .tone) ?? tone
-    func read(_ key: CodingKeys, _ path: WritableKeyPath<Look, Double>) throws {
-      if let v = try c.decodeIfPresent(Double.self, forKey: key) { self[keyPath: path] = v }
+    func read<T: Decodable>(_ key: CodingKeys, _ path: WritableKeyPath<Look, T>) {
+      if let v = try? c.decodeIfPresent(T.self, forKey: key) { self[keyPath: path] = v }
     }
-    try read(.saturation, \.saturation)
-    try read(.tint, \.tint)
-    try read(.gradient, \.gradient)
-    try read(.angle, \.angle)
-    try read(.opacity, \.opacity)
-    try read(.clarity, \.clarity)
-    try read(.grain, \.grain)
-    try read(.coarse, \.coarse)
+    read(.palette, \.palette)
+    read(.depth, \.depth)
+    read(.material, \.material)
+    read(.clear, \.clear)
+    read(.grain, \.grain)
+    read(.motion, \.motion)
+    read(.charm, \.charm)
   }
 }
 
@@ -117,21 +107,22 @@ final class Wash: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = look.material.effective == .glass
-      ? paint(skin.bg, look.clarity * 0.55).cgColor : nil
-    let far = Self.turn(skin.selection, by: 70 * look.gradient)
+      ? paint(skin.bg, look.coat(.glass, dark: skin.dark)).cgColor : nil
+    let far = Self.turn(skin.selection, by: 35)
     color.colors = [
-      vivid(skin.selection, look.tint), vivid(far, look.tint * (1 - 0.5 * look.gradient)),
+      vivid(skin.selection, look.tint), vivid(far, look.tint * 0.75),
     ]
-    let r = look.angle * .pi / 180
+    let r = 20 * Double.pi / 180
     let d = CGPoint(x: cos(r) / 2, y: sin(r) / 2)
     color.startPoint = CGPoint(x: 0.5 - d.x, y: 0.5 - d.y)
     color.endPoint = CGPoint(x: 0.5 + d.x, y: 0.5 + d.y)
-    grain.isHidden = look.grain == 0
-    if look.grain > 0 {
-      if grain.contents == nil { grain.contents = Self.noise }
-      grain.contentsScale = 2 / look.coarse
-      grain.opacity = Float(look.grain * 0.2)
+    let grainy = look.grain > 0 && Material.allowed
+    grain.isHidden = !grainy
+    if grainy, grain.contents == nil {
+      grain.contents = Self.noise
+      grain.contentsScale = 2
     }
+    grain.opacity = Float(look.grain * 0.2)
     CATransaction.commit()
   }
   static func turn(_ value: Int, by degrees: Double) -> Int {

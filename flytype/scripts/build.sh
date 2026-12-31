@@ -52,7 +52,7 @@ fi
 xcrun clang -O3 -Wall -c ime/engine/Warm.c -o build/Warm.o
 xcrun clang -O3 -Wall -c ime/engine/Transducer.c -o build/Joint.o
 common=(ime/engine/*.swift build/Warm.o build/Joint.o)
-ui=(ime/app/{Theme,Look,Settings,Panel,Drawing}.swift)
+ui=(ime/app/{Theme,Look,Motion,Charm,Settings,Panel,Drawing}.swift)
 xcrun swiftc "${flags[@]}" "${common[@]}" "${ui[@]}" debug/{Preview,Trial}.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"

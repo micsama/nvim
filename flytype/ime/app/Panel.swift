@@ -6,7 +6,7 @@ private enum Shape {
   static let cell: CGFloat = 13
 }
 
-/// Moves a layer without implicit animation, or with a spring from wherever it is on screen.
+/// Moves a layer without implicit animation, or lets it glide from wherever it is on screen.
 private func move(_ layer: CALayer, to rect: NSRect, spring: Bool, lift: CGFloat = 0) {
   let shown = layer.presentation() ?? layer
   var from = shown.position
@@ -16,17 +16,13 @@ private func move(_ layer: CALayer, to rect: NSRect, spring: Bool, lift: CGFloat
   CATransaction.setDisableActions(true)
   layer.removeAllAnimations()
   layer.frame = rect
+  layer.isHidden = rect.isEmpty  // An empty layer with round corners can leave a speck.
   CATransaction.commit()
   guard spring, size.width > 0 else { return }
   for (path, value) in [
     ("position", NSValue(point: from)), ("bounds.size", NSValue(size: size)),
   ] {
-    let a = CASpringAnimation(keyPath: path)
-    a.fromValue = value
-    a.stiffness = 620
-    a.damping = 40
-    a.duration = a.settlingDuration
-    layer.add(a, forKey: path)
+    layer.add(Look.current.motion.glide(path, from: value), forKey: path)
   }
 }
 
@@ -117,7 +113,7 @@ private final class StripView: NSView {
     plain.layer?.shadowOffset = .zero
     plain.layer?.shadowRadius = 1
     plain.layer?.shadowColor = rgb(skin.bg)
-    plain.layer?.shadowOpacity = on ? Float(look.clarity * 0.7) : 0
+    plain.layer?.shadowOpacity = on ? Look.edge : 0
     CATransaction.commit()
   }
   private func redraw() {
@@ -132,7 +128,15 @@ private final class StripView: NSView {
       glow.opacity = 0
     }
   }
-  static var animates: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  static var animates: Bool { Motion.allowed }
+  func playAppear(above: Bool) {
+    guard let words = layer else { return }
+    Look.current.motion.appear(words: words, pills: [pillLayer, lens], above: above)
+  }
+  func playTurn(back: Bool) {
+    guard let rows = plain.layer else { return }
+    Look.current.motion.turn(rows, back: back)
+  }
   private var area: NSTrackingArea?
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -406,14 +410,13 @@ private final class Backdrop: NSView {
     self.skin = skin
     #if compiler(>=6.2)
     if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
-      let soft = Material.softTint
-      glass.tintColor = material == .soft ? paint(skin.bg, skin.dark ? soft.dark : soft.light) : nil
-      glass.alphaValue = material == .glass ? look.opacity : 1
+      glass.tintColor = material == .soft ? paint(skin.bg, look.coat(.soft, dark: skin.dark)) : nil
+      glass.alphaValue = material == .glass ? Look.opacity : 1
     }
     #endif
     wash.apply(look, skin)
     holder.glow(look)
-    sheet.layer?.backgroundColor = paint(skin.bg, material == .solid ? 1 : 0.55).cgColor
+    sheet.layer?.backgroundColor = paint(skin.bg, look.coat(material, dark: skin.dark)).cgColor
     sheet.layer?.borderColor = paint(skin.border, material == .solid ? 1 : 0.7).cgColor
   }
 }
@@ -424,20 +427,30 @@ final class CandidateSample: NSView {
   private lazy var holder = Holder(strip)
   private lazy var backdrop = Backdrop(holder)
   private var size = NSSize.zero
+  private var scene = 0
+  private static let words = ["你好", "拟好", "你", "呢"]
+  let charm = CharmView()
   init() {
     super.init(frame: .zero)
-    var f = Frame()
-    f.raw = "nihc"
-    let pool = ["你好", "拟好", "你", "呢"].enumerated().map { Entry(text: $1, engineIndex: $0) }
-    f.fit(pool)
-    f.display(pool, target: 0, column: 0, top: 0, expanded: false)
-    size = strip.layout(f, 340)
+    list(Self.words, "nihc")
     addSubview(backdrop)
+  }
+  private func list(_ words: [String], _ keys: String) {
+    var state = Frame()
+    state.raw = keys
+    let pool = words.enumerated().map { Entry(text: $1, engineIndex: $0) }
+    state.fit(pool)
+    state.display(pool, target: 0, column: 0, top: 0, expanded: false)
+    size = strip.layout(state, 340)
+    holder.pin()
+    invalidateIntrinsicContentSize()
+    superview?.layoutSubtreeIfNeeded()
   }
   override func layout() {
     super.layout()
     backdrop.frame = bounds
     holder.pin()
+    charm.setFrameOrigin(CharmView.origin(on: frame, above: false))
   }
   required init?(coder: NSCoder) { nil }
   override var intrinsicContentSize: NSSize { size }
@@ -447,6 +460,43 @@ final class CandidateSample: NSView {
     strip.skin = skin
     backdrop.apply(Look.current.material, skin)
     holder.pin()
+    charm.show(Look.current.charm, above: false)
+  }
+  private func fade(to alpha: CGFloat, _ seconds: Double) {
+    charm.isHidden = alpha == 0
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = seconds
+      animator().alphaValue = alpha
+    }
+  }
+  /// What typing looks like: letters, = and - for other words, then a digit.
+  func demo() {
+    scene += 1
+    let current = scene
+    let appear = { [unowned self] in
+      fade(to: 1, 0)
+      strip.playAppear(above: false)
+      charm.react(.appear)
+    }
+    let turn = { [unowned self] (back: Bool) in
+      strip.playTurn(back: back)
+      charm.react(.turn)
+    }
+    let steps: [(at: Double, run: () -> Void)] = [
+      (0, { [unowned self] in list(["你", "那", "年", "能"], "n"); appear() }),
+      (0.2, { [unowned self] in list(["你", "呢", "尼", "泥"], "ni"); charm.react(.key) }),
+      (0.4, { [unowned self] in list(["你和", "你会", "你好", "你"], "nih"); charm.react(.key) }),
+      (0.6, { [unowned self] in list(Self.words, "nihc"); charm.react(.key) }),
+      (1.2, { [unowned self] in list(["尼", "泥", "拟", "逆"], "nihc"); turn(false) }),
+      (1.8, { [unowned self] in list(Self.words, "nihc"); turn(true) }),
+      (2.4, { [unowned self] in fade(to: 0, StripView.animates ? 0.11 : 0) }),
+      (2.9, appear),
+    ]
+    for step in steps {
+      DispatchQueue.main.asyncAfter(deadline: .now() + step.at) { [weak self] in
+        if self?.scene == current { step.run() }
+      }
+    }
   }
 }
 
@@ -461,6 +511,8 @@ final class CandidatePanel {
   private var shown = false
   private var resizing = false
   private var goal = NSRect.zero
+  private var above = false
+  private let charm = CharmWindow()
   // Outdated animation completions compare against these.
   private var fade = 0
   private var resize = 0
@@ -484,6 +536,7 @@ final class CandidatePanel {
     strip.turn = nil
     guard shown else { return }
     shown = false
+    charm.hide()
     guard StripView.animates else {
       panel.orderOut(nil)
       return
@@ -530,6 +583,8 @@ final class CandidatePanel {
       guard let self, self.resize == current else { return }
       self.resizing = false
       self.panel.invalidateShadow()
+      // The charm rides along with the window, so put it back on its corner.
+      if self.shown { self.charm.pin(to: self.goal, above: self.above) }
     }
     if !animated { panel.setFrame(target, display: false) }
   }
@@ -553,6 +608,8 @@ final class CandidatePanel {
     KeyTiming.sample.screen = KeyTiming.ms(finding)
     let layoutStart = KeyTiming.now()
     // New keys replace the list at once. Only moving through the same list is animated.
+    let fresh = !shown
+    let old = strip.state
     let browsing = shown && strip.state.raw == f.raw && StripView.animates
     let unfolding = browsing && strip.state.visibleRows.count != f.visibleRows.count
     let size = strip.layout(f, min(safe.width, 1120), animated: browsing)
@@ -569,6 +626,13 @@ final class CandidatePanel {
     KeyTiming.sample.resize = KeyTiming.ms(resizeStart)
     let showStart = KeyTiming.now()
     appear()
+    above = target.minY > anchor.minY
+    let turned = !fresh && old.raw == f.raw
+      && (old.visibleStart != f.visibleStart || old.visibleRows.count != f.visibleRows.count)
+    if fresh { strip.playAppear(above: above) }
+    if turned { strip.playTurn(back: f.page < old.page) }
+    charm.show(Look.current.charm, on: panel, frame: target, above: above)
+    charm.react(fresh ? .appear : turned ? .turn : .key)
     KeyTiming.sample.order = KeyTiming.ms(showStart)
   }
 }

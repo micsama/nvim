@@ -5,7 +5,6 @@ enum Material: Int, CaseIterable, Codable {
   case glass, frosted, solid, soft
   var name: String { ["液态玻璃", "磨砂", "纯色", "柔光玻璃"][rawValue] }
   var isGlass: Bool { self == .glass || self == .soft }
-  static let softTint: (light: CGFloat, dark: CGFloat) = (0.65, 0.55)
   static let hasGlass: Bool = {
     #if compiler(>=6.2)
     if #available(macOS 26.0, *) { return true }
@@ -13,15 +12,24 @@ enum Material: Int, CaseIterable, Codable {
     return false
   }()
   static var choices: [Material] { [.glass, .soft, .frosted, .solid].filter { !$0.isGlass || hasGlass } }
-  // The accessibility setting always wins over the saved choice.
+  static var allowed: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+  /// The surface to build. The accessibility setting always wins over the saved choice.
   var effective: Material {
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency { return .solid }
+    if !Self.allowed { return .solid }
     return isGlass && !Self.hasGlass ? .frosted : self
   }
 }
 
-enum Tone: Int, Codable {
-  case auto, light, dark
+/// The application settles the color. White and black are for those who want none.
+enum Palette: String, CaseIterable, Codable {
+  case app, white, black
+  var name: String {
+    switch self {
+    case .app: return "跟随应用"
+    case .white: return "白"
+    case .black: return "黑"
+    }
+  }
 }
 
 /// Colors for the application being typed in. There is nothing to set per application.
@@ -110,8 +118,8 @@ enum HostTheme {
     var wash: CGFloat = 0
     let look = Look.current
     // A mostly black icon settles on dark. Others go by the text of the host, then the system.
-    let tone = look.custom != nil ? look.tone : accent?.dark == true ? .dark : .auto
-    let accent = look.custom.map { Accent(color: paint($0)) } ?? accent
+    let settled = look.palette == .app ? (accent?.dark == true ? true : nil) : look.palette == .black
+    let accent = look.palette == .app ? accent : Accent()
     appearance.performAsCurrentDrawingAppearance {
       if let bg = background?.usingColorSpace(.sRGB), bg.alphaComponent > 0.8 {
         dark = luminance(bg) < 0.28
@@ -121,7 +129,7 @@ enum HostTheme {
         if luminance(fg) > 0.75 { dark = true }
         if luminance(fg) < 0.08 { dark = false }
       }
-      if tone != .auto { dark = tone == .dark }
+      if let settled { dark = settled }
       let color: NSColor
       if let accent {
         guard let c = accent.color else {
