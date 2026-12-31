@@ -33,7 +33,7 @@ bash build-cursor.sh --int4-trial
 open "build/小鹤 INT4 试打.app"
 ```
 
-切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](../results/int4.md)。
+切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](results/int4.md)。
 
 ## 基础输入与原版复训
 
@@ -64,7 +64,7 @@ bash general/retrain.sh
 | 中文开发 880 | 587 / 723 |
 | 综合开发 1,040 | 666 / 813 |
 
-种子固定，但显卡和 BF16 计算会带来小幅波动。查重后的完整结果见[结果记录](../results/transduce.md)。
+种子固定，但显卡和 BF16 计算会带来小幅波动。查重后的完整结果见[结果记录](results/transduce.md)。
 
 ## 装回 Mac
 

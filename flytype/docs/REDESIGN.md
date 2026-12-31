@@ -1,6 +1,6 @@
 # 小鹤前文 · 乙方案的下一步架构方向
 
-2026-12-31 记录，尚未实验。依据[架构评估](ARCHITECTURE.md)和[下一轮实验](../results/lccc-joint.md)的结果。
+2026-12-31 记录，尚未实验。依据[架构评估](ARCHITECTURE.md)和[下一轮实验](results/lccc-joint.md)的结果。
 
 ## 判断：瓶颈在文字知识，不在融合或搜索
 

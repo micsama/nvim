@@ -2,7 +2,9 @@
 
 macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **乙 · 中英联合模型**（`transduce-adapt`），支持整句连打、末字只打首键、选定前半句后继续转换。
 
-[安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](BADCASE.md) · [训练与评测](general/README.md) · [下一步与验收](TASKS.md)
+> 2026-12-31：本机系统输入法暂时装的是甲 0.2.13 过渡版（由 `build/local-shell/` 构建），乙方案仍在重训。仓库里的 `build-cursor.sh` 构建的是本文描述的 0.3.0。
+
+[安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [训练与评测](docs/TRAINING.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
 
 ## 目录与入口
 
@@ -10,12 +12,12 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 
 | 目录 | 内容 |
 |---|---|
-| [app/](app/) | macOS 输入法、候选窗、试打窗口和安装器 |
-| [cursor/](cursor/) | 原生解码、个人词库、日志和自检。训练和输入法共用[双拼码表](cursor/assets/readings.json)，只收 macOS 自带字体能显示的字，模型不认识的字按码表顺序列出，GB2312 字在前 |
-| [general/](general/README.md) | [复训](general/README.md#教材版与半码增强)、[回放](general/README.md#本机输入回放)和[错例工具](BADCASE.md) |
-| [data/](data/) 和 [checkpoints/](checkpoints/) | 语料来源、校验清单和两套基线配置。大语料留在本机 `data/corpus/` |
+| [app/](app) | macOS 输入法、候选窗、试打窗口和安装器 |
+| [cursor/](cursor) | 原生解码、个人词库、日志和自检。训练和输入法共用[双拼码表](cursor/assets/readings.json)，只收 macOS 自带字体能显示的字，模型不认识的字按码表顺序列出，GB2312 字在前 |
+| [general/](docs/TRAINING.md) | [复训](docs/TRAINING.md#教材版与半码增强)、[回放](docs/TRAINING.md#本机输入回放)和[错例工具](docs/BADCASE.md) |
+| [data/](data) 和 [checkpoints/](checkpoints) | 语料来源、校验清单和两套基线配置。大语料留在本机 `data/corpus/` |
 | `private/` | 本机模型、词表和 `private/typing-test/` 下的错例笔记 |
-| `build/` 和 [results/](results/scale.md) | 构建、截图和复测日志写入 `build/`，`results/` 仅跟踪评测报告和必要统计 |
+| `build/` 和 [results/](docs/results/scale.md) | 构建、截图和复测日志写入 `build/`，`results/` 仅跟踪评测报告和必要统计 |
 
 ## 安装与更新
 
@@ -35,7 +37,7 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 
 ### 独立试打
 
-**INT4 实验版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](general/RETRAIN.md) · [量化实测](results/int4.md)
+**INT4 实验版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
 
 常规构建还生成 `build/小鹤前文试打.app`，使用相同的原生引擎和模型资源。使用 ABC 输入源时打开这个窗口即可试打。
 
@@ -81,7 +83,7 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 - 直接空格或标点接受首选不加分。只主动选了前缀、后半段直接空格时，只学前缀。分开上屏的文字不会自动拼成词。
 - 上屏后两秒内紧接着退格可撤销本次学习，也可在菜单里点「忘记最近学习的……」。个人词库只保存按键、文字、权重和更新时间。
 - 独立试打和离线回放不读取系统个人词库。试打和混输对照分别写入 `Feedback/trial.jsonl` 和 `Feedback/comparison.jsonl`，各有记录开关。
-- 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志，回车提交的字母只进个人词库。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](general/README.md#本机输入回放)。
+- 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志，回车提交的字母只进个人词库。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](docs/TRAINING.md#本机输入回放)。
 
 ## 输入源排查
 
@@ -91,7 +93,7 @@ bash build-cursor.sh --check && bash build/安装小鹤.command
 
 ## 模型与训练
 
-当前模型在 Linux / WSL 的 PyTorch CUDA 环境训练，见[联合模型结果与复现](results/transduce.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。旧版 MLX 训练与离线对照见[训练与评测](general/README.md)。
+当前模型在 Linux / WSL 的 PyTorch CUDA 环境训练，见[联合模型结果与复现](docs/results/transduce.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。旧版 MLX 训练与离线对照见[训练与评测](docs/TRAINING.md)。
 
 ### 准备环境
 
@@ -121,9 +123,9 @@ python -m pip install -r requirements.txt
 |---|---|
 | [基础来源](data/sources.tsv)、[扩展来源](data/catalog.tsv)、[下载清单](data/downloads.tsv)、[教材](data/books.tsv) | 记录语料出处、版本和许可。原文快照留在 `data/corpus/` |
 | [教材版快照](data/training-books.sha256) | 核对主模型和解码器训练用的 8 个文件 |
-| [现代中文增量](data/training-modern.sha256) | [公开对话和技术语料续训](general/README.md#现代中文增量)，另用[本机选词验证集](general/README.md#固定日常输入与主动选词)评测 |
+| [现代中文增量](data/training-modern.sha256) | [公开对话和技术语料续训](docs/TRAINING.md#现代中文增量)，另用[本机选词验证集](docs/TRAINING.md#固定日常输入与主动选词)评测 |
 | [扩容快照](data/training-scale.sha256) | 核对精选词句、词典、诗文与教材分块 |
-| [旧版快照](data/training.sha256) | 用于早期混输与[社区实验](results/community.md)。其中 `more.tsv` 和 `balanced.tsv` 与教材版不同 |
+| [旧版快照](data/training.sha256) | 用于早期混输与[社区实验](docs/results/community.md)。其中 `more.tsv` 和 `balanced.tsv` 与教材版不同 |
 | `private/typing-test/` | 本机输入观测、人工标注和回放。默认空格上屏不作正确答案 |
 
 LCCC 使用[微博对话语料](https://github.com/thu-coai/CDial-GPT)的固定分片，见[划分与摘要](results/social-data.json)。[Tatoeba 普通话例句](https://tatoeba.org/zh-cn/downloads)转简体后切句、转码，见[作者与署名](general/contributors.txt)（CC BY 2.0 FR）。MDN 中文 JavaScript 文档按路径划分，保留[来源与许可](data/sources.tsv)。原始语料、个人日志、训练副本与本地实验权重均不提交。

@@ -37,4 +37,4 @@ private/scorer/bin/python -m general.score "$dir/audit-input.jsonl" --size 9b --
 python -m general.key_teacher audit
 ```
 
-[教师模型版本和离线评分](../general/score.py) · [抽样、复核和排序训练](../general/key_teacher.py)
+[教师模型版本和离线评分](../../general/score.py) · [抽样、复核和排序训练](../../general/key_teacher.py)

@@ -1,14 +1,14 @@
 # 小鹤前文 · 训练与评测
 
-[INT4 训练、跨机同步和 macOS 试打](RETRAIN.md) · [量化实测](../results/int4.md)
+[INT4 训练、跨机同步和 macOS 试打](RETRAIN.md) · [量化实测](results/int4.md)
 
-[端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](../results/scale.md) · [4 位量化对照](../results/quantization.md)
+[端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](results/scale.md) · [4 位量化对照](results/quantization.md)
 
 以下命令在 `flytype/` 目录运行。Linux 训练见 [PyTorch CUDA 续训](#linux-或-wsl-续训)。Mac 上先[准备环境](../README.md#准备环境)并激活 `.venv`。构建只生成应用，安装见[小鹤前文](../README.md#安装与更新)。
 
 ## 训练与解码
 
-0.3.0 使用[联合模型](../results/transduce.md)。Mac 构建入口为 `bash build-cursor.sh --check`，会自动运行 `general.export_transducer`，权重和词表见[复用说明](../README.md#在另一台-mac-复用当前模型)。以下旧版编码器、CRF 与独立实验命令用于说明历史结果，不能用旧版模型资源替换当前应用的 joint.bin 和 joint.json。
+0.3.0 使用[联合模型](results/transduce.md)。Mac 构建入口为 `bash build-cursor.sh --check`，会自动运行 `general.export_transducer`，权重和词表见[复用说明](../README.md#在另一台-mac-复用当前模型)。以下旧版编码器、CRF 与独立实验命令用于说明历史结果，不能用旧版模型资源替换当前应用的 joint.bin 和 joint.json。
 
 ### 前文与待转换按键
 
@@ -60,7 +60,7 @@ python -m general.joint_eval phrases --encoder modern --words --replay > "$trial
 
 对整句首选的每个前缀，用后向动态规划累加候选图中所有共享这个开头的路径概率。末字半码时，同一汉字的多个读音合并计算。概率只在保留的候选图中归一化，尚未用真实输入校准。
 
-自 `1f014ae` 起，首选整句固定，其余整句和前缀共用最多两个位置。先扣除已展示的更长候选覆盖的概率，再考虑这次选择能省下的字数。温度为 1.5，门槛随句长变化，详见[候选展示方案](../PLAN.md#1-候选展示不臃肿)。展示策略与本轮的主模型对照分开验收。
+自 `1f014ae` 起，首选整句固定，其余整句和前缀共用最多两个位置。先扣除已展示的更长候选覆盖的概率，再考虑这次选择能省下的字数。温度为 1.5，门槛随句长变化，详见[候选展示方案](PLAN.md#1-候选展示不臃肿)。展示策略与本轮的主模型对照分开验收。
 
 前缀的 `raw` 只覆盖已消费部分，展示分为整句首选的 `final + ln(mass)`，不会超过整句首选。`score.boundary.mass` 和 `next` 记录这个前缀和再多一个字的累计概率。选定后只消耗对应按键，剩下的部分用新的前文重新解码。
 
@@ -131,9 +131,9 @@ bash build-cursor.sh --phrases --check
 
 ## 固定评测集 v1
 
-[200 条公开对话和技术片段的小样本回放](../results/dialogue.md)按输入长度比较正式版首行和乙方案原始候选。它只用开发集，可在更新模型后快速复测。
+[200 条公开对话和技术片段的小样本回放](results/dialogue.md)按输入长度比较正式版首行和乙方案原始候选。它只用开发集，可在更新模型后快速复测。
 
-[分组、查重和 0.2.12 基线](../results/benchmark-v1.md)。平时用开发集选参数，定版时才跑测试集，本机主动改选另算。公开样本和本机快照都在 `private/benchmark-v1/`。回放直接读整串候选，展示调整另外用 `--predict` 检查。
+[分组、查重和 0.2.12 基线](results/benchmark-v1.md)。平时用开发集选参数，定版时才跑测试集，本机主动改选另算。公开样本和本机快照都在 `private/benchmark-v1/`。回放直接读整串候选，展示调整另外用 `--predict` 检查。
 
 已经生成过样本时直接运行以下命令。假定 `build/CursorCheck` 已编译，下面导出同一主模型和解码器，不加载个人词和公开词表。
 
@@ -188,7 +188,7 @@ python -m general.check_phrases "$half" "$resources"
 
 ## 本机输入回放
 
-单条复现、双拼转全拼、查看主动改选或留下待查笔记，用[错例排查工具](../BADCASE.md)。以下命令用于批量比较。
+单条复现、双拼转全拼、查看主动改选或留下待查笔记，用[错例排查工具](BADCASE.md)。以下命令用于批量比较。
 
 ```sh
 python -m general.feedback
@@ -239,7 +239,7 @@ python -m general.validation daily --resources build/FlyCursor.app/Contents/Reso
 
 - 按时间区分早期试打和日常输入。只对主动选择且键串没变的记录生成待复核目标。排除立即回删和只确认前缀的记录。默认接受仅比较首选是否变化。
 - 同一组内按前文和键串去重，多个复核答案都可接受。两版都关闭个人加分，报告首行第一和前三的命中、改善和退步。主动选择集中在旧版的难例，得分不能外推为日常准确率。
-- 用 `--misses` 在本机查看没进前三的输入，再用[错例工具](../BADCASE.md)复现。快照和原始记录均留在本机。
+- 用 `--misses` 在本机查看没进前三的输入，再用[错例工具](BADCASE.md)复现。快照和原始记录均留在本机。
 
 ## Linux 或 WSL 续训
 
@@ -286,13 +286,13 @@ python -m general.scale_eval "$trial" --local
 
 `modern-words` 从同一个 `cursor-balanced` 续训，沿用 `modern` 的语料、学习率、窗口长度分布和末字省键比例。唯一的采样改动是移动起点。非整句样本用本地 jieba 词频表做动态规划分词，优先取长度相同、两端都在词边界的最近窗口。等距时优先保留更多前文。如果找不到这种窗口，就从词首打到词中，模拟仍在输入的状态。原有字音对齐保持不变。分词只用于构造训练数据，输入法运行时不需要分词器。
 
-[窗口对照结果](../results/benchmark-v1.md#分词滑窗)。用 `python -m general.check_windows` 运行自检，`python -m general.train --experiment modern-words` 启动独立实验。产物在 `private/cursor-modern-words/`。评测沿用[固定评测集](#固定评测集-v1)的导出命令，将 `--checkpoint` 改为 `private/cursor-modern-words`，仍用 `private/lattice-half`。
+[窗口对照结果](results/benchmark-v1.md#分词滑窗)。用 `python -m general.check_windows` 运行自检，`python -m general.train --experiment modern-words` 启动独立实验。产物在 `private/cursor-modern-words/`。评测沿用[固定评测集](#固定评测集-v1)的导出命令，将 `--checkpoint` 改为 `private/cursor-modern-words`，仍用 `private/lattice-half`。
 
 ### 同一窗口的全码与半码
 
 `python -m general.train --experiment modern-pairs` 从教材版权重开始，复用 `modern-words` 的分词滑窗。每段只切一次，保留抽到的输入，再补一份末键状态相反的输入。两份的前文、预测范围和目标汉字相同。全码按音节学习，半码按末字首键学习。相同半码对应的不同真实答案分别参与训练，没有要求两种输入的首选相同。
 
-每步最多 128 个原始片段、256 条输入。与 `modern-words` 相比，片段和更新步数保持一致，模型处理的输入条数翻倍。样本按批生成。权重单独写到 `private/cursor-modern-pairs/`，用同一个 `lattice-half` 对照。[样本核验结果](../results/benchmark-v1.md#全码与半码配对)
+每步最多 128 个原始片段、256 条输入。与 `modern-words` 相比，片段和更新步数保持一致，模型处理的输入条数翻倍。样本按批生成。权重单独写到 `private/cursor-modern-pairs/`，用同一个 `lattice-half` 对照。[样本核验结果](results/benchmark-v1.md#全码与半码配对)
 
 ### 合并两种滑窗的权重
 
@@ -300,7 +300,7 @@ python -m general.scale_eval "$trial" --local
 
 ### 对话扩充、模型容量和联合训练
 
-[开发集对照结果](../results/benchmark-v1.md#对话扩充与模型容量)。先准备现代中文语料、固定评测集 v1、`cursor-modern-mean-pairs` 和 `lattice-half`。旧的 `train.part` 仍用于复现原始快照。下面的命令下载同一版本的两个完整训练分片，分片 1 会排除分片 0 已接受的文本。
+[开发集对照结果](results/benchmark-v1.md#对话扩充与模型容量)。先准备现代中文语料、固定评测集 v1、`cursor-modern-mean-pairs` 和 `lattice-half`。旧的 `train.part` 仍用于复现原始快照。下面的命令下载同一版本的两个完整训练分片，分片 1 会排除分片 0 已接受的文本。
 
 ```sh
 python -m general.lccc 0
@@ -347,7 +347,7 @@ python -m general.check_search private/cursor-modern-mean-pairs --reference "$ru
 
 ### 复现平均权重与成语诗文版
 
-模型标识为 `lattice-modern-mean-pairs-phrases`。[验收结果与自检差异](../results/benchmark-v1.md#最终验收)。旧版构建曾改用平均权重并启用常用词。以下命令可在独立目录核对不含常用词的版本。假定已生成 `private/cursor-modern-mean-pairs`，并且已有基线应用及检查工具。
+模型标识为 `lattice-modern-mean-pairs-phrases`。[验收结果与自检差异](results/benchmark-v1.md#最终验收)。旧版构建曾改用平均权重并启用常用词。以下命令可在独立目录核对不含常用词的版本。假定已生成 `private/cursor-modern-mean-pairs`，并且已有基线应用及检查工具。
 
 ```sh
 stage=$(mktemp -d build/paired.XXXXXX)
@@ -365,7 +365,7 @@ python -m general.check_prefix "$res"
 
 ## 中英混打离线评测
 
-[评测集和结果](../results/mixed-v1.md)。准备固定评测集 v1 后，首次运行 `python -m general.mixed_benchmark` 生成公开快照，已有快照不要重复生成。分段模型只看按键，无需汉字前文。先排除所有评测输入，再生成训练标签。
+[评测集和结果](results/mixed-v1.md)。准备固定评测集 v1 后，首次运行 `python -m general.mixed_benchmark` 生成公开快照，已有快照不要重复生成。分段模型只看按键，无需汉字前文。先排除所有评测输入，再生成训练标签。
 
 ```sh
 shasum -a 256 -c data/mixed-v1.sha256
@@ -381,7 +381,7 @@ python -m general.decode_mixed --architecture technical --split dev
 
 ## 全量扩容与动态滑窗
 
-这是保留的实验路线。与当前应用的[对照结果](../results/scale.md)显示，扩容后成语和诗文记忆改善，日常输入退步。实验固定字表与 `lattice-prefix`，只更新主模型。需要原始语料、教材章节和上文的教材版训练产物。
+这是保留的实验路线。与当前应用的[对照结果](results/scale.md)显示，扩容后成语和诗文记忆改善，日常输入退步。实验固定字表与 `lattice-prefix`，只更新主模型。需要原始语料、教材章节和上文的教材版训练产物。
 
 ```sh
 python -m general.lattice --adapt prefix
@@ -409,4 +409,4 @@ python -m general.train --experiment library-control
 | `--scale` / `--library` | scale / library | prefix，扩容与补练对照 |
 | 省略模型参数 | cursor-v2 | 本地基线，无联合解码器 |
 
-早期的混输、社区语料和大模型比较使用另一版数据，其[记录与复现命令](../results/community.md)单独保留。
+早期的混输、社区语料和大模型比较使用另一版数据，其[记录与复现命令](results/community.md)单独保留。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 在 flytype/ 下、带 CUDA 版 PyTorch 的环境中运行。输入清单见 RETRAIN.md。
+# 在 flytype/ 下、带 CUDA 版 PyTorch 的环境中运行。输入清单见 docs/RETRAIN.md。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sha256sum --quiet -c data/retrain.sha256
