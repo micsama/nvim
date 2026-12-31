@@ -2,9 +2,46 @@
 
 切到 `mini.nvim` 分支并更新，进入 `flytype/`。Git 只带代码、清单和统计。CUDA 流程从已有的 switch-large 按键主干重训，其他电脑还需基础训练输入。个人词表、反馈日志和本地错例不参与同步。
 
-## Apple Silicon 训练
+## round-0.5 · Mac 分组复训
 
-在 `flytype/` 使用 [Mac 环境](../README.md#准备环境)。准备下面 CUDA 流程列出的训练输入和两个缓存目录，MLX 会自行训练按键主干，无需 `switch-large/model.safetensors`。按顺序执行，各阶段可从前一个已完成的检查点继续。输出目录与 CUDA 版同名，若要比较两台机器，请先另存各自的权重。
+先准备 [v0.3.0-mlx 的基础输入](#v030-mlx--apple-silicon-训练)、[round-0.4](results/round-0.4.md) 的原始 `switch-data` 及两个 `domains-v2` 文字模型，再按[数据步骤](DATA.md#低频词和技术片段转按键)生成需要的按键组合。下列命令在 `flytype/` 运行，使用全新的输出目录。已有对应产物可直接跳过该步。软链接指向只读输入。
+
+四层按键与日常文字模型各训练一次，供 W 系列共用。八层教师从 `private/key-actions/mac-keys` 继续训练。
+
+```sh
+source .venv/bin/activate
+r=private/key-actions/runs
+mkdir -p "$r/clean-k4" "$r/x3-text"
+FLYTYPE_RUN=clean-switch python -m training.model.train_joint_mlx switch
+ln -s ../clean-switch/switch-data "$r/clean-k4/switch-data"
+FLYTYPE_RUN=clean-k4 python -m training.eval.probe_mlx distill-switch --teacher ../clean-switch/mac-switch
+for size in 4x256 6x384; do
+  ln -s "../round-0.4/domains-v2-$size-206" "$r/x3-text/domains-v2-$size-206"
+done
+FLYTYPE_RUN=x3-text python -m training.eval.probe_mlx everyday
+```
+
+每组从相同的两份模型开始。将 `name` 改成已生成相应 `switch-data` 的目录名。英文和短语缓存随数据一起变，不能跨组复用。
+
+```sh
+name=w2
+export FLYTYPE_HISTORY=everyday-6x384-206
+ln -s ../clean-k4/mac-switch "$r/$name/mac-switch"
+ln -s "../x3-text/$FLYTYPE_HISTORY" "$r/$name/$FLYTYPE_HISTORY"
+FLYTYPE_RUN=$name python -m training.model.train_joint_mlx joint phrases qat
+FLYTYPE_RUN=$name-end python -m training.model.refine_mlx boundary "$name"
+d="$r/$name-end/Resources"
+mkdir -p "$d"
+cp ime/assets/readings.json "$d/"
+FLYTYPE_RUN=$name-end python -m training.model.export_transducer "$d" --model transduce-phrases-lccc-qat --bits 4
+python debug/bench.py "$d"
+```
+
+回放使用已编译的 `build/CursorCheck`。本轮中间组沿用收窄搜索之前的引擎，最终候选用随标签提交的引擎。纠错独立训练，见[省键与邻键](results/round-0.5.md#原生纠错备选)。
+
+## v0.3.0-mlx · Apple Silicon 训练
+
+在 `flytype/` 使用 [Mac 环境](../README.md#准备环境)。准备下面 CUDA 流程列出的训练输入和两个缓存目录，MLX 会自行训练按键主干，无需 `switch-large/model.safetensors`。先在新终端执行，或清除上文的 `FLYTYPE_HISTORY` 和 `FLYTYPE_RUN`。按顺序执行，各阶段可从前一个已完成的检查点继续。输出目录与 CUDA 版同名。
 
 ```sh
 for stage in keys switch history lccc joint phrases qat; do
@@ -45,7 +82,7 @@ bash scripts/build.sh --int4-trial
 open "build/小鹤 INT4 试打.app"
 ```
 
-切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash scripts/build.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](results/int4.md)。
+切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。默认 `bash scripts/build.sh --check` 构建 `transduce-phrases-lccc-qat` 的 INT4 系统包，安装另见[安装说明](../README.md#安装与更新)。详见 [INT4 对比](results/int4.md)。
 
 ## 基础输入与原版复训
 
@@ -80,4 +117,4 @@ bash scripts/retrain.sh
 
 ## 装回 Mac
 
-把 `private/key-actions/` 下的 `table.json`、`hints.json` 和 `transduce-adapt/model.safetensors` 拷回 Mac 的相同路径，再运行 `bash scripts/build.sh --check`。
+把 `private/key-actions/` 下的 `table.json`、`hints.json` 和 `transduce-adapt/model.safetensors` 拷回 Mac 的相同路径，再运行 `FLYTYPE_MODEL=transduce-adapt FLYTYPE_BITS=32 bash scripts/build.sh --check`。
