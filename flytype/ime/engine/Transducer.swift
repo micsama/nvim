@@ -4,7 +4,7 @@ import Foundation
 final class CursorModel {
   let checkpoint: String
   private let phrases: PhraseTable?
-  let contextLength = 32
+  let contextLength = Int(JointContext) - 1
   let readings: [String: String]
   let names: [String: String]
   private let weights: Data
@@ -15,14 +15,16 @@ final class CursorModel {
   private let tokens: [String]
   private let choices: [String: [Int32]]
   private let english: [String: Float]
+  private let englishParts: [String: Float]
   private let state: OpaquePointer
   private var previous: [String: Int32] = [:]
+  private var older: [String: Int32] = [:]
   #if JOINT_PROFILE
   // Count possible reuse beyond the last decode without storing extra KV tensors.
   private var seenPrefixes = Set<String>()
   #endif
   private var context: [Int32] = []
-  private var bank = 33
+  private var bank = 0
 
   private struct Config: Decodable {
     let model: String?
@@ -35,6 +37,7 @@ final class CursorModel {
     let tokens: [String]
     let readings: [String: String]
     let english: [String: Float]
+    let englishParts: [String: Float]?
     let names: [String: String]?
   }
   struct Prediction {
@@ -59,6 +62,7 @@ final class CursorModel {
     phrases = checkpoint.hasPrefix("transduce-phrases") ? try PhraseTable(root: root, width: width) : nil
     tokens = cfg.tokens
     english = cfg.english
+    englishParts = cfg.englishParts ?? [:]
     names = cfg.names ?? [:]
     endWeight = cfg.endWeight
     neighbors = cfg.neighbors ?? []
@@ -90,6 +94,7 @@ final class CursorModel {
 
   func reset() {
     previous.removeAll(keepingCapacity: true)
+    older.removeAll(keepingCapacity: true)
     #if JOINT_PROFILE
     seenPrefixes.removeAll(keepingCapacity: true)
     #endif
@@ -135,13 +140,45 @@ final class CursorModel {
                  score: CandidateScore(raw: score.raw, base: score.base + logp), correctedKeys: fixed)
   }
 
+  // An unknown identifier can contain two familiar components. Only propose
+  // a suffix after complete Han syllables. Preserve a known word followed by
+  // legal Chinese, including a single final initial. The model decides the rank.
+  func identifierHint(_ raw: [UInt8]) -> (offset: Int, frequency: Float)? {
+    guard !englishParts.isEmpty, raw.count >= 6 else { return nil }
+    func han(_ from: Int) -> Bool {
+      for i in stride(from: from, to: raw.count, by: 2) {
+        if choices[String(decoding: raw[i..<min(i+2, raw.count)], as: UTF8.self)] == nil { return false }
+      }
+      return true
+    }
+    if han(0) { return nil }
+    var best: (Int, Float)?
+    for start in stride(from: 0, through: raw.count-3, by: 2) {
+      if start > 0 && choices[String(decoding: raw[start-2..<start], as: UTF8.self)] == nil { break }
+      for end in start+3...min(start+24, raw.count) {
+        let first = String(decoding: raw[start..<end], as: UTF8.self)
+        if english[first] != nil && han(end) { return nil }
+        guard raw.count-start <= 24, end <= raw.count-3,
+              let a = english[first] ?? englishParts[first] else { continue }
+        let second = String(decoding: raw[end...], as: UTF8.self)
+        guard let b = english[second] ?? englishParts[second] else { continue }
+        let frequency = min(a, b)
+        if let current = best, current.0 < start || current.1 >= frequency { continue }
+        best = (start, frequency)
+      }
+    }
+    return best
+  }
+
   private func hints(_ raw: [UInt8], start: Int) -> [Float] {
     var features = [Float](repeating: 0, count: 5*(start+raw.count))
+    let joined = identifierHint(raw)
     for i in raw.indices {
       let end = min(raw.count, i+24)
       if end-i < 3 { break }
       for stop in stride(from: end, through: i+3, by: -1) {
-        guard let freq = english[String(decoding: raw[i..<stop], as: UTF8.self)] else { continue }
+        let extra = joined?.offset == i && stop == raw.count ? joined?.frequency : nil
+        guard let freq = extra ?? english[String(decoding: raw[i..<stop], as: UTF8.self)] else { continue }
         let length = Float(stop-i)/8
         for j in i..<stop {
           let p = (start+j)*5
@@ -165,11 +202,11 @@ final class CursorModel {
     // end after a letter or a complete Han syllable, never halfway through it.
     // Public Chinese windows contain up to 24 syllables. Beyond that,
     // replay the last four syllables and condition on eight committed symbols.
-    if raw.utf8.count > 48 {
+    if raw.utf8.count > JointMaxKeys {
       var rest = raw, committed = ""
       var result = Prediction()
-      while rest.utf8.count > 48 {
-        let part = decode(String(rest.prefix(48)), left: String((left+committed).suffix(8)), store: store)
+      while rest.utf8.count > JointMaxKeys {
+        let part = decode(String(rest.prefix(Int(JointMaxKeys))), left: String((left+committed).suffix(8)), store: store)
         guard let best = part.sentences.first else { return Prediction() }
         if committed.isEmpty { result.first = part.first }
         var used = 0
@@ -228,6 +265,7 @@ final class CursorModel {
     #endif
     if history != context {
       previous.removeAll(keepingCapacity: true)
+      older.removeAll(keepingCapacity: true)
       let parents = history.indices.map { Int32($0-1) }
       #if JOINT_PROFILE
       seenPrefixes.removeAll(keepingCapacity: true)
@@ -240,7 +278,10 @@ final class CursorModel {
       #endif
       context = history
     }
-    bank = bank == 33 ? 289 : 33
+    // A full syllable often revives a path that disappeared on the first key.
+    // Only the causal text state is reusable. Scores and lexical evidence change.
+    bank = (bank+1) % Int(JointBanks)
+    let bankStart = Int(JointContext) + bank * Int(JointBankSize)
     var fresh: [String: Int32] = [:]
     var beams = [[Path]](repeating: [], count: input.count+1)
     beams[0] = [Path()]
@@ -253,33 +294,33 @@ final class CursorModel {
       let n = legal.count
       // A Han action can already be one key ahead of a literal path. Compare
       // both offsets before spending a text-model step on a distant alternative.
-      let paths = beams[off].sorted { $0.score > $1.score }.prefix(4)
+      let paths = beams[off].sorted { $0.score > $1.score }.prefix(Int(JointBeam))
       guard let current = paths.first else { continue }
       let best = beams[off+1].reduce(current.score) { max($0, $1.score) }
       let live = paths.prefix { $0.score >= best - 7 }
       if live.isEmpty { continue }
-      let slot = Int32(bank + off*4)
       let count = Int32(live.count)
       let base: Int32
       if off == 0 {
         base = Int32(start-1)
       } else {
-        base = slot
+        base = Int32(bankStart + (off-1) * Int(JointBeam))
         #if JOINT_PROFILE
         let historyStart = KeyTiming.now()
         #endif
-        guard joint_history(state, data, base, count, live.map(\.token), live.map(\.parent),
-                            live.map { previous[$0.text] ?? -1 }) else { return Prediction() }
+        let reuse = live.map { previous[$0.text] ?? older[$0.text] ?? -1 }
+        guard joint_history(state, data, base, count, live.map(\.token), live.map(\.parent), reuse)
+        else { return Prediction() }
         #if JOINT_PROFILE
         JointProfile.sample.history += KeyTiming.ms(historyStart)
-        let misses = live.filter { previous[$0.text] == nil }
-        let older = misses.filter { seenPrefixes.contains($0.text) }.count
+        let misses = zip(live, reuse).filter { $0.1 < 0 }
+        let evicted = misses.filter { seenPrefixes.contains($0.0.text) }.count
         JointProfile.sample.requested += live.count
         JointProfile.sample.reused += live.count - misses.count
-        JointProfile.sample.older += older
+        JointProfile.sample.older += evicted
         if !misses.isEmpty {
           JointProfile.sample.textSteps += 1
-          if misses.count == older { JointProfile.sample.skippable += 1 }
+          if misses.count == evicted { JointProfile.sample.skippable += 1 }
         }
         #endif
       }
@@ -306,7 +347,7 @@ final class CursorModel {
         if off == 0 {
           result.first = ranked.map { Entry(text: tokens[Int(legal[$0])], engineIndex: end) }
         }
-        for j in ranked.prefix(4) {
+        for j in ranked.prefix(Int(JointBeam)) {
           beams[end].append(Path(text: path.text+tokens[Int(legal[j])], parent: node,
                                  token: legal[j], score: path.score+scores[shift+j]))
         }
@@ -315,8 +356,9 @@ final class CursorModel {
     #if JOINT_PROFILE
     seenPrefixes.formUnion(fresh.keys)
     #endif
+    older = previous
     previous = fresh
-    var finals = beams[input.count].sorted { $0.score > $1.score }.prefix(4)
+    var finals = beams[input.count].sorted { $0.score > $1.score }.prefix(Int(JointBeam))
     if let endWeight {
       for i in finals.indices where finals[i].text.last?.isIdeograph == true {
         let path = finals[i]

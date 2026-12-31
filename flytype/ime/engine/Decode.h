@@ -7,6 +7,10 @@
 void keep_warm(uint64_t nanoseconds);
 
 // The joint model operates on one composition at a time.
+// One context (BOS + 32 characters), then three disjoint generations. Offset
+// zero uses the last context node. Nonempty prefixes use offsets 1 through 47.
+enum { JointContext = 33, JointMaxKeys = 48, JointBeam = 4, JointBanks = 3,
+       JointBankSize = (JointMaxKeys-1)*JointBeam };
 typedef struct JointState JointState;
 // layers: key encoder layers; width, blocks: causal text model.
 JointState *joint_create(int bits, int layers, int width, int blocks);

@@ -2,14 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
-if [[ $# == 1 && "$1" == "--w2" ]]; then
-  export FLYTYPE_RUN=w2 FLYTYPE_MODEL=transduce-phrases-w2-cuda-qat FLYTYPE_BITS=4
-  set -- --check
-fi
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--check" && "$1" != "--phrase-trial" && "$1" != "--int4-trial" ) ]]; then
-  echo "Usage: bash scripts/build.sh [--check | --w2 | --phrase-trial | --int4-trial]" >&2
+usage() {
+  echo "Usage: bash scripts/build.sh [--check | --w2 | --w2-trial | --phrase-trial | --int4-trial]" >&2
   exit 2
-fi
+}
+[[ $# -le 1 ]] || usage
 cp ime/assets/{readings.json,pypinyin-LICENSE} build/
 xcrun clang -fobjc-arc -O2 -Wall ime/app/Register.m -framework Carbon -framework Cocoa -o build/Register
 cp ime/app/安装小鹤.command build/
@@ -20,7 +17,21 @@ mkdir -p "$out"/{MacOS,Resources/Licenses}
 model=${FLYTYPE_MODEL:-transduce-phrases-lccc-qat}
 bits=${FLYTYPE_BITS:-4}
 trial=""
+parts=""
 case "${1:-}" in
+  ""|--check) ;;
+  --w2|--w2-trial)
+    export FLYTYPE_RUN=w2
+    model=transduce-phrases-w2-cuda-qat
+    bits=4
+    if [[ "$1" == --w2-trial ]]; then
+      trial="小鹤 W2 试打"
+      ident=W2Trial
+      parts=private/identifier-parts/counts.json
+      if [[ ! -f "$parts" ]]; then .venv/bin/python -m training.corpus.tech identifiers; fi
+    else
+      set -- --check
+    fi ;;
   --phrase-trial)
     trial="小鹤词表试打"
     ident=PhraseTrial
@@ -29,10 +40,12 @@ case "${1:-}" in
   --int4-trial)
     trial="小鹤 INT4 试打"
     ident=Int4Trial
-    model=${FLYTYPE_MODEL:-transduce-phrases-lccc-qat}
     bits=4 ;;
+  *) usage ;;
 esac
-.venv/bin/python -m training.model.export_transducer "$out/Resources" --model "$model" --bits "$bits"
+args=("$out/Resources" --model "$model" --bits "$bits")
+if [[ -n "$parts" ]]; then args+=(--english-parts "$parts"); fi
+.venv/bin/python -m training.model.export_transducer "${args[@]}"
 cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
 cp data/corpus/sources/{THUOCL/THUOCL-LICENSE,jieba/jieba-LICENSE} "$out/Resources/Licenses/"
 cp build/readings.json "$out/Resources/"

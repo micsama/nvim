@@ -81,3 +81,55 @@ def prepare(docs, source):
                   output=hashes)
     (OUT / "summary.json").write_text(json.dumps(report, indent=2))
     print(report)
+
+
+def identifiers():
+    """Collect English components from the training articles, never from the query."""
+    from training.model.key_lexicon import Hints
+    if not all(p.is_file() for p in (ARCHIVE, OUT/"train.jsonl", OUT/"dev.jsonl")):
+        raise SystemExit("组合词试打需要跨机包中的 private/identifier-parts/counts.json。"
+                         "从头提取请先准备 data/corpus/tech 下的 mdn.tar.gz、train.jsonl 和 dev.jsonl。")
+    parts = Counter()
+    documents = {}
+    for split in ("train", "dev"):
+        for row in map(json.loads, (OUT/f"{split}.jsonl").open()):
+            assert documents.setdefault(row["doc"], split) == split
+    # Restrict this probe to identifiers like appendChild. Count each occurrence
+    # in the training documents, and each distinct spelling once on development.
+    pattern = re.compile(r"(?<![A-Za-z0-9])([a-z]{3,12})([A-Z][a-z]{2,11})(?![A-Za-z0-9])")
+    seen, candidates = set(), {}
+    dest = ROOT/"private/identifier-parts"
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(ARCHIVE, "r|gz") as archive, (dest/"sources.jsonl").open("w") as out:
+        for entry in archive:
+            doc = entry.name.partition("/")[2]
+            if not entry.isfile() or doc not in documents:
+                continue
+            split = documents[doc]
+            row = dict(source="MDN", style="identifier", doc=doc, split=split)
+            body = archive.extractfile(entry).read().decode()
+            matches = list(pattern.finditer(body))
+            if matches:
+                print(json.dumps(dict(row, occurrences=len(matches))), file=out)
+            for match in matches:
+                word = match[0].lower()
+                if split == "train":
+                    seen.add(word)
+                    parts.update((match[1], match[2].lower()))
+                else:
+                    candidates.setdefault(word, row)
+    (dest/"counts.json").write_text(json.dumps(parts, sort_keys=True))
+    novel = sorted(candidates.keys() - seen - Hints().words.keys())
+    with (dest/"dev.jsonl").open("w") as out:
+        for word in novel:
+            print(json.dumps(dict(candidates[word], group="identifier", left="",
+                                  keys=word, targets=[word])), file=out)
+    print("MDN train identifiers", len(seen), "parts", len(parts), "dev novel", len(novel))
+
+
+if __name__ == "__main__":
+    import argparse
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=("identifiers",))
+    cli.parse_args()
+    identifiers()

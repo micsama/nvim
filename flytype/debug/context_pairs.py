@@ -93,6 +93,8 @@ def summarize(samples, result, n):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("resources", nargs="*")
+    cli.add_argument("--rows", type=Path, default=ROOT/"private/benchmark-v1/joint-dev.jsonl",
+                     help="JSONL with word cases, including the context adaptation holdout")
     cli.add_argument("--inventory", action="store_true", help="count contrasts in training windows")
     args = cli.parse_args()
     if args.inventory:
@@ -101,7 +103,7 @@ if __name__ == "__main__":
         if args.inventory:
             raise SystemExit
         cli.error("pass a model resource directory or --inventory")
-    samples = list(pairs(ROOT/"private/benchmark-v1/joint-dev.jsonl"))
+    samples = list(pairs(args.rows))
     lengths = (0, 2, 8)
     for resources in args.resources:
         result = replay(resources, samples, lengths)

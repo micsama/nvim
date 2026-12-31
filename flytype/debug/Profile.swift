@@ -7,7 +7,33 @@ import Foundation
   var requested = 0, reused = 0, older = 0, textSteps = 0, skippable = 0
   var other: Double { total - hint - encoder - history - joint }
 
-  static func main() {
+  // stdin: left context, tab, ASCII keys. "<" stands for Backspace.
+  // Emit the whole visible row after every event. Keep JSON out of the timer.
+  static func trace(_ engine: CursorEngine, paced: Bool) throws {
+    let encoder = JSONEncoder()
+    defer { if paced { TypingPace.rest() } }
+    while let line = readLine() {
+      let fields = line.components(separatedBy: "\t")
+      guard fields.count == 2 else { smokeFailure("expected context and keys") }
+      engine.clear()
+      engine.setCaretPrefix(fields[0])
+      for c in fields[1] {
+        let key = c == "<" ? "backspace" : String(c)
+        if paced { Thread.sleep(forTimeInterval: 0.05) }
+        let busy = engine.frame.composing
+        let start = KeyTiming.now()
+        if paced && busy { TypingPace.key() }
+        let effect = engine.handle(key)
+        if paced && !busy && effect.handled { TypingPace.key() }
+        let elapsed = KeyTiming.ms(start)
+        let row = try encoder.encode(engine.frame.items.map(\.text))
+        print(engine.frame.raw.count, elapsed, String(decoding: row, as: UTF8.self),
+              separator: "\t")
+      }
+    }
+  }
+
+  static func main() throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     guard let engine = CursorEngine(root: root) else { smokeFailure("missing resources") }
     let group = [("", "womfmktmzdquba"), ("我们明天", "womfmktmzdquba"),
@@ -15,6 +41,10 @@ import Foundation
     for (_, raw) in group {
       engine.clear()
       for key in raw { _ = engine.handle(String(key)) }
+    }
+    if CommandLine.arguments.contains("--trace") {
+      try trace(engine, paced: CommandLine.arguments.contains("--paced"))
+      return
     }
     for gap in [0, 50] {
       var rows: [[JointProfile]] = [[], []]

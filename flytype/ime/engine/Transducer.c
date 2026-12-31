@@ -7,7 +7,8 @@
 // Order is shared with training/model/export_transducer.py. The key width is fixed;
 // key layers, text width and text blocks come from joint.json. Projection rows remain
 // directly addressable.
-enum { V=7995, K=384, N=97, B=4, P=33, Nodes=P+2*64*B, MaxH=384, MaxLayers=8,
+enum { V=7995, K=384, N=97, B=JointBeam, P=JointContext,
+       Nodes=P+JointBanks*JointBankSize, MaxH=384, MaxLayers=8,
        Tmp=P*3*MaxH>N*K ? P*3*MaxH : N*K };
 // Offsets are in 32-bit words. Only the large matrices use block storage.
 typedef struct {

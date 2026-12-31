@@ -23,6 +23,9 @@ Tatoeba Mandarin sentences and contributors, https://tatoeba.org/zh-cn/downloads
 CC BY 2.0 FR. Contributors and transformations in contributors.txt.
 MDN contributors, Chinese JavaScript Guide. Sources listed in sources.tsv.
 Chinese runs extracted and converted to Xiaohe key pairs, CC BY-SA 2.5.
+The optional W2 trial also uses counts of identifier components extracted
+from the Chinese Web documentation by MDN contributors, CC BY-SA 2.5.
+https://github.com/mdn/translated-content/tree/65a7a74d9af4fd389a600f729de576ee5e5edd34/files/zh-cn/web
 https://creativecommons.org/licenses/by-sa/2.5/
 
 Common word list derived from the jieba dictionary (MIT).

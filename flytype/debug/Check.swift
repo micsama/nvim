@@ -3,6 +3,13 @@ import Foundation
 @main struct CursorChecks {
   static func main() throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    if CommandLine.arguments.contains("--identifier-hits") {
+      let model = try CursorModel(at: root)
+      while let raw = readLine() {
+        print(model.identifierHint(Array(raw.lowercased().utf8))?.offset ?? -1)
+      }
+      return
+    }
     if CommandLine.arguments.contains("--memory") {
       // Isolated replay. The live lexicon and feedback log are never opened.
       let model = try CursorModel(at: root)

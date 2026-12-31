@@ -13,7 +13,7 @@ from training.model.key_lexicon import Hints
 from training.model.joint_quant import packed
 
 
-def export(dest, model="transduce-adapt", bits=32):
+def export(dest, model="transduce-adapt", bits=32, english_parts=None):
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     assert len(abc.tokens) == 7995
     path = RUN / model / "model.safetensors"
@@ -71,6 +71,9 @@ def export(dest, model="transduce-adapt", bits=32):
     names = dict(line.split("\t") for line in (ROOT/"data/english-names.tsv").read_text().splitlines())
     meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, names=names, model=model, bits=bits,
                 layers=layers, width=width, blocks=blocks)
+    if english_parts is not None:
+        counts = json.loads(english_parts.read_text())
+        meta["englishParts"] = {k: log1p(n)/5 for k,n in counts.items() if k not in words}
     if boundary:
         meta["endWeight"] = .5
     edits = RUN/"key-edits/model.safetensors"
@@ -91,4 +94,5 @@ if __name__ == "__main__":
     parser.add_argument("dest", type=Path)
     parser.add_argument("--model", default="transduce-adapt")
     parser.add_argument("--bits", type=int, choices=(4,8,32), default=32)
+    parser.add_argument("--english-parts", type=Path, help="experimental training-only identifier counts")
     export(**vars(parser.parse_args()))

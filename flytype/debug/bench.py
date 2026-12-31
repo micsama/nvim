@@ -24,6 +24,23 @@ def cases(path):
     return rows
 
 
+def development(per_group=1000):
+    """Keep each full input and its half-code counterpart together."""
+    full = collections.defaultdict(list)
+    half = {}
+    for r in map(json.loads, (ROOT/"private/benchmark-v1/joint-dev.jsonl").open()):
+        r["set"] = "dev"
+        if len(r["keys"]) % 2:
+            half[r["group"], r["left"], r["keys"]] = r
+        else:
+            full[r["group"]].append(r)
+    rng = random.Random(206)
+    for group, rows in sorted(full.items()):
+        for r in rng.sample(rows, per_group):
+            yield r
+            yield half[group, r["left"], r["keys"][:-1]]
+
+
 def decode(rows, resources):
     query = "".join(f"{r['left']}\t{r['keys']}\n" for r in rows)
     out = subprocess.run([str(ROOT/"build/CursorCheck"), resources, "--decode"],
@@ -35,7 +52,7 @@ def replay(rows, resources):
     stats = collections.defaultdict(collections.Counter)
     for r, choices in zip(rows, decode(rows, resources), strict=True):
         groups = [r["group"], "全部"]
-        if r["set"] == "test":
+        if r["set"] in ("test", "dev"):
             groups.append("半码" if len(r["keys"]) % 2 else "全码")
         for group in groups:
             stats[r["set"] + ":" + group].update(
@@ -50,6 +67,51 @@ def mixed_cases():
         if keys.isascii() and keys.isalpha() and len(keys) <= 48:
             yield dict(group=row["group"], set="mixed-dev", left="", keys=keys,
                        targets=[t.lower() for t in row["targets"]])
+
+
+def trace_input():
+    # 144 Chinese, 32 mixed and 16 English. Include deletions and corrections.
+    rng = random.Random(206)
+    rows = list(development(24))
+    for group, n in (("mixed", 32), ("english", 16)):
+        rows.extend(rng.sample([r for r in mixed_cases() if r["group"] == group], n))
+    for i, row in enumerate(rows):
+        raw = row["keys"]
+        if i % 2 == 0 and len(raw) >= 6:
+            k = len(raw)//2
+            raw = raw[:k]+"<<"+raw[k-2:k]+"z<"+raw[k:]
+        yield row["left"]+"\t"+raw+"\n"
+
+
+def compare_traces(resources, programs, paced=False):
+    """Time both native binaries on identical events, in opposite orders."""
+    import numpy as np
+
+    # Keep complete full/half pairs, one in four, for the slower paced replay.
+    payload = "".join(r for i, r in enumerate(trace_input()) if not paced or i//2 % 4 == 0)
+    flags = ["--trace", "--paced"] if paced else ["--trace"]
+    print("sequences", payload.count("\n"), "gap ms", 50 if paced else 0, flush=True)
+    count = sum(len(r.split("\t")[1]) for r in payload.splitlines())
+    expected = None
+    timings = collections.defaultdict(list)
+    for i in (0, 1, 1, 0):
+        proc = subprocess.run([programs[i], resources, *flags], input=payload,
+                              stdout=subprocess.PIPE, text=True, check=True)
+        rows = []
+        for line in proc.stdout.splitlines():
+            size, elapsed, choices = line.split("\t")
+            rows.append((size, choices))
+            timings[i, "1-14" if int(size) <= 14 else "15+"].append(float(elapsed))
+        if len(rows) != count:
+            raise ValueError(f"expected {count} frames, got {len(rows)}")
+        if expected is None:
+            expected = rows
+        changed = sum(a != b for a, b in zip(expected, rows, strict=True))
+        print(programs[i], "events", count, "changed rows", changed, flush=True)
+        if changed:
+            raise ValueError("candidate rows differ")
+    for (i, length), values in sorted(timings.items()):
+        print(programs[i], length, len(values), "P50/P95 ms", np.percentile(values, [50, 95]).round(3))
 
 
 def english_dictionary(resources, dictionary):
@@ -84,6 +146,29 @@ def english_dictionary(resources, dictionary):
                                      gained=int(b and not a), lost=int(a and not b))
     for key, values in sorted(groups.items()):
         print(key, dict(values))
+
+
+def identifiers(base, trial):
+    """Only replay inputs whose features could change when adding identifier parts."""
+    rows = list(mixed_cases())
+    rows.extend(map(json.loads, (ROOT/"private/identifier-parts/dev.jsonl").open()))
+    hits = subprocess.run([ROOT/"build/CursorCheck", trial, "--identifier-hits"],
+                          input="".join(r["keys"]+"\n" for r in rows),
+                          text=True, stdout=subprocess.PIPE, check=True)
+    stats = collections.defaultdict(collections.Counter)
+    selected = []
+    for r, offset in zip(rows, map(int, hits.stdout.splitlines()), strict=True):
+        group = stats[r["group"]]
+        group.update(n=1, hits=int(offset >= 0))
+        if offset >= 0 or r["group"] in ("english", "identifier"):
+            selected.append(r)
+    for r, old, new in zip(selected, decode(selected, base), decode(selected, trial), strict=True):
+        targets = set(r["targets"])
+        a, b = (bool(targets.intersection(row[:1])) for row in (old, new))
+        stats[r["group"]].update(checked=1, first_before=int(a), first_after=int(b),
+                                 gained=int(b and not a), lost=int(a and not b))
+    for group, counts in sorted(stats.items()):
+        print(group, dict(counts))
 
 
 def usage(resources):
@@ -138,10 +223,27 @@ if __name__ == "__main__":
     parser.add_argument("resources", nargs="+")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--usage", action="store_true", help="python -m debug.bench --usage (needs build/Effort)")
+    mode.add_argument("--dev", action="store_true", help="6,000 paired full and half inputs from joint-dev")
+    mode.add_argument("--trace", type=Path, nargs=2, metavar=("BASE", "TRIAL"),
+                      help="compare two Profile binaries on every keystroke")
+    parser.add_argument("--paced", action="store_true",
+                        help="with --trace, take one in four pairs and pause 50 ms between keys")
     mode.add_argument("--mixed", action="store_true", help="lowercase ASCII keys, at most 48")
     mode.add_argument("--english-dict", type=Path, help="compare independent English hints on mixed-dev")
+    mode.add_argument("--identifiers", action="store_true", help="same model, without and with English parts")
     mode.add_argument("--rows", type=Path, help="JSONL with group, left, keys and targets")
     args = parser.parse_args()
+    if args.paced and not args.trace:
+        parser.error("--paced requires --trace")
+    if args.identifiers:
+        if len(args.resources) != 2:
+            parser.error("--identifiers needs a baseline and its variant with English parts")
+        identifiers(*args.resources)
+        raise SystemExit
+    if args.trace:
+        for root in args.resources:
+            compare_traces(root, args.trace, args.paced)
+        raise SystemExit
     if args.english_dict:
         for root in args.resources:
             english_dictionary(root, args.english_dict)
@@ -151,7 +253,12 @@ if __name__ == "__main__":
             print(root)
             usage(root)
         raise SystemExit
-    rows = list(mixed_cases()) if args.mixed else cases(args.rows)
+    if args.dev:
+        rows = list(development())
+    elif args.mixed:
+        rows = list(mixed_cases())
+    else:
+        rows = cases(args.rows)
     results = [replay(rows, root) for root in args.resources]
     print("分组", "数量", *(f"首选{k}\t前三{k}" for k in range(len(results))), sep="\t")
     for group in sorted(results[0]):
