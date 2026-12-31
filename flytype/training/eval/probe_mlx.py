@@ -9,15 +9,16 @@ import numpy as np
 
 from training.model import train_joint_mlx as m
 
+BENCH = ("benchmark-v1/joint-dev.jsonl",)
+DOMAINS = BENCH + ("domains-v1/dev.jsonl",)
+DAILY = ("everyday/daily.jsonl",)
 
-def evaluate_history(name, domains=False):
+
+def evaluate_history(name, paths=BENCH):
     # Score the next character with gold history. Compare all characters for
     # NLL and only homophones for conditional accuracy. Full keys avoid repeats.
     groups = defaultdict(list)
-    paths = [m.OUT.parent / "benchmark-v1/joint-dev.jsonl"]
-    if domains:
-        paths.append(m.OUT.parent / "domains-v1/dev.jsonl")
-    for line in (line for path in paths for line in path.open()):
+    for line in (line for path in paths for line in (m.OUT.parent / path).open()):
         row = json.loads(line)
         raw, left, text = row["keys"], row["left"], row["targets"][0]
         if len(raw) % 2:
@@ -125,25 +126,31 @@ def lccc(source):
     mx.random.seed(m.SEED)
     m.train(source+"-lccc", m.load(source), m.language_rows(lccc=True), m.language_loss,
             {"history": .00055}, tokens=12288, warmup=180)
-    evaluate_history(source+"-lccc", domains=True)
+    evaluate_history(source+"-lccc", DOMAINS)
 
 
 def domains(seed, sources=(("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")), tag="domains-v1"):
     # Mix domains inside each length bucket. Every row runs once, including wiki.
     shares = {"chat": 10, "community": 2, "lccc": 10, "wiki": 22, "news": 14,
               "course": 14, "mdn": 10, "v2ex": 12, "literature": 2, "idiom": 4}
+    corpora = ["domains-v1"]
+    rate = .00025
+    if tag == "everyday":
+        corpora.append("everyday")
+        shares.update(office=12, home=8, device=10, software=10, shop=6, reviews=4)
+        rate = .00015
     groups = list(shares)
     counts = np.zeros(len(groups))
     buckets = defaultdict(list)
-    with np.load(m.OUT.parent/"domains-v1/mix.npz") as parts:
-        for key in parts.files:
-            group, width = key.split("-")
-            i = groups.index(group)
-            values = parts[key]
-            counts[i] += np.count_nonzero(values[:, 1:])
-            buckets[width].append(np.pad(values, ((0, 0), (1, 0)), constant_values=i))
+    for corpus in corpora:
+        with np.load(m.OUT.parent/corpus/"mix.npz") as parts:
+            for key, values in parts.items():
+                group, width = key.split("-")
+                i = groups.index(group)
+                counts[i] += np.count_nonzero(values[:, 1:])
+                buckets[width].append(np.pad(values, ((0, 0), (1, 0)), constant_values=i))
     rows = [np.concatenate(parts) for parts in buckets.values()]
-    weights = mx.array(list(shares.values())) / mx.array(counts, dtype=mx.float32) * (counts.sum()/100.)
+    weights = mx.array(list(shares.values())) / mx.array(counts, dtype=mx.float32) * (counts.sum()/sum(shares.values()))
 
     def loss(params, batch):
         return m.language_loss(params, batch[:, 1:], weights[batch[:, 0]])
@@ -151,11 +158,13 @@ def domains(seed, sources=(("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384"))
     for source, size in sources:
         name = f"{tag}-{size}-{seed}"
         mx.random.seed(seed)
-        m.train(name, m.load(source), rows, loss, {"history": .00025},
+        m.train(name, m.load(source), rows, loss, {"history": rate},
                 tokens=12288, warmup=120, seed=seed)
-        evaluate_history(name, domains=True)
+        if tag == "everyday":
+            evaluate_history(source, DAILY)
+        evaluate_history(name, DOMAINS + (DAILY if tag == "everyday" else ()))
     if tag == "domains-v1":
-        evaluate_history("mac-lm-lccc", domains=True)
+        evaluate_history("mac-lm-lccc", DOMAINS)
 
 
 def four_layers(weights):
@@ -218,7 +227,7 @@ def shrink(distill):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains",
-                                               "lccc", "domains-v2", "distill-switch"))
+                                               "lccc", "domains-v2", "distill-switch", "everyday"))
     parser.add_argument("--teacher", default="../round-0.4/mac-switch")
     parser.add_argument("--width", type=int, default=384)
     parser.add_argument("--layers", type=int, default=6)
@@ -236,6 +245,8 @@ if __name__ == "__main__":
     elif args.experiment == "domains-v2":
         # Start from models that already read the LCCC dialogue shards.
         domains(args.seed, (("mac-lm-lccc", "4x256"), ("probe-lm-6x384-206-lccc", "6x384")), "domains-v2")
+    elif args.experiment == "everyday":
+        domains(args.seed, [(f"domains-v2-{s}-206", s) for s in ("4x256", "6x384")], "everyday")
     elif args.experiment == "lm":
         language(args.width, args.layers, args.seed)
     elif args.experiment == "distill-switch":

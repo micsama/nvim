@@ -1,5 +1,13 @@
 # 小鹤前文 · 语料
 
+## everyday · 日常书面语
+
+[round-0.5 的 X3](results/round-0.5.md#x3--日常书面语)使用两份公开材料。清华 [T2Ranking 数据卡](https://huggingface.co/datasets/THUIR/T2Ranking) 标明 Apache-2.0，美团 [ASAP 仓库](https://github.com/Meituan-Dianping/asap) 附 Apache-2.0。保留来源记录，原始网页和评论不分发。所有文件放在本机 `data/corpus/everyday/`。
+
+- T2Ranking 读取 `data/queries.train.tsv`、`data/qrels.retrieval.train.tsv` 和 `data/collection.tsv`。用查询主题筛办公、家居、设备、软件和购物，只取训练查询对应的相关正文。分类是粗分，单篇可能涉及多个主题。
+- ASAP 读取 `data/train.csv`，本机命名为 `asap-train.csv`。没有使用原数据的验证或测试集。
+- `python -m training.corpus.everyday` 按查询或评论分出 8∶1∶1，跨组关联正文剔出训练。沿用训练侧的中文分句、字符表和验证集去重。最终训练 1,638,041 段，15,125,011 字。验证回放按查询、正文和评论各抽 1,500 段，完整输入或按词切出带前文的后半段。只在本批数据内留出，不保证此前所有公开预训练都没见过。
+
 ## domains-v1 分领域续训
 
 2026-12-31。开发中的文字模型实验，安装版仍是 `v0.3.0-mlx`。实验结果和复跑命令见[分领域实验](results/domains-v1.md)。

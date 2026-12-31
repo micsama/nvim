@@ -22,3 +22,5 @@ weibo-comments	social,automotive	暂搁	2325 条，缺发布时间，主题偏�
 bili-lyi	social,comment,tech	本机对照实验 40000 条	19120 行，单一 UP 主，混合原始划分，年份待核对	未标明	sources/bili-lyi	https://huggingface.co/datasets/theblackcat102/bilibili_comments_sharegpt
 rednote-pairs	social,comment	本机对照实验 4600 条	807 行，年份及回复来源待核对	卡片 Apache-2.0	sources/rednote-pairs	https://huggingface.co/datasets/Veylann/RednoteComment
 weibo-posts	social,post	本机对照实验 12483 条	图文分类，年份待核对	卡片 Apache-2.0	sources/weibo-posts	https://huggingface.co/datasets/ejiaf/weibo_datasets
+T2Ranking	everyday,query,prose	按训练查询筛选生活办公类	258042 个训练查询，2303643 段候选正文	数据卡 Apache-2.0	everyday	https://huggingface.co/datasets/THUIR/T2Ranking
+ASAP	everyday,review	只读训练集	36850 条餐饮评论	仓库 Apache-2.0	everyday/asap-train.csv	https://github.com/Meituan-Dianping/asap
