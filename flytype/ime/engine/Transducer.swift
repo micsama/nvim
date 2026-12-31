@@ -8,6 +8,7 @@ final class CursorModel {
   let readings: [String: String]
   let names: [String: String]
   private let weights: Data
+  private let endWeight: Float?
   private let ids: [Character: Int32]
   private let tokens: [String]
   private let choices: [String: [Int32]]
@@ -23,6 +24,7 @@ final class CursorModel {
     let layers: Int32?
     let width: Int32?
     let blocks: Int32?
+    let endWeight: Float?
     let tokens: [String]
     let readings: [String: String]
     let english: [String: Float]
@@ -38,6 +40,8 @@ final class CursorModel {
     var parent: Int32 = -1
     var token: Int32 = 0
     var score: Float = 0
+    var ending: Float = 0
+    var final: Float { score + ending }
   }
 
   init(at root: URL) throws {
@@ -49,6 +53,7 @@ final class CursorModel {
     tokens = cfg.tokens
     english = cfg.english
     names = cfg.names ?? [:]
+    endWeight = cfg.endWeight
     let dict = Dictionary(uniqueKeysWithValues: cfg.tokens.enumerated().dropFirst(3).map {
       (Character($0.element), Int32($0.offset))
     })
@@ -59,7 +64,8 @@ final class CursorModel {
     readings = try decoder.decode([String: String].self,
       from: Data(contentsOf: root.appendingPathComponent("readings.json")))
     weights = try Data(contentsOf: root.appendingPathComponent("joint.bin"), options: .mappedIfSafe)
-    guard weights.count == joint_bytes(bits, layers, width, blocks), tokens.count == 7995,
+    let endBytes = endWeight == nil ? 0 : word_end_bytes(width)
+    guard weights.count == joint_bytes(bits, layers, width, blocks) + endBytes, tokens.count == 7995,
           let buffer = joint_create(bits, layers, width, blocks)
     else { throw CocoaError(.fileReadCorruptFile) }
     state = buffer
@@ -242,10 +248,17 @@ final class CursorModel {
       }
     }
     previous = fresh
-    let finals = beams[input.count].sorted { $0.score > $1.score }.prefix(4)
+    var finals = beams[input.count].sorted { $0.score > $1.score }.prefix(4)
+    if let endWeight {
+      for i in finals.indices where finals[i].text.last?.isIdeograph == true {
+        let path = finals[i]
+        finals[i].ending = endWeight * word_end_logp(state, data, path.parent, path.token)
+      }
+      finals.sort { $0.final > $1.final }
+    }
     result.sentences = finals.map { path in
       Entry(text: path.text, engineIndex: input.count,
-            score: CandidateScore(raw: path.score, base: path.score,
+            score: CandidateScore(raw: path.score, base: path.final,
                                   personal: phrases == nil ? (personal[path.text] ?? 0) : 0))
     }
     result.sentences.sort { $0.score!.precedes($1.score!) }
@@ -254,22 +267,22 @@ final class CursorModel {
     if let learned = personal.filter({ item in !finals.contains { $0.text == item.key } })
         .max(by: { $0.value < $1.value }) {
       result.leading.insert(Entry(text: learned.key, engineIndex: input.count,
-        score: CandidateScore(raw: nil, base: finals.last!.score, personal: learned.value,
+        score: CandidateScore(raw: nil, base: finals.last!.final, personal: learned.value,
                               personalOnly: true)), at: 1)
     }
     if let best = result.sentences.first, best.text.count > 2 {
       // A prefix must end at a real output boundary. Use agreement across
       // complete paths to select a useful cut, keeping Space on the full path.
-      let top = finals.first!.score
-      let total = finals.reduce(Float.zero) { $0 + expf($1.score-top) }
+      let top = finals.first!.final
+      let total = finals.reduce(Float.zero) { $0 + expf($1.final-top) }
       var used = 0, chosen: Entry?, gain: Float = 0
       var text = ""
       for c in best.text.dropLast() {
         text.append(c)
         used += c.isASCII ? 1 : 2
         guard text.count >= 2, !c.isASCII, used < input.count else { continue }
-        let mass = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(text) ? expf($1.score-top) : 0) } / total
-        let next = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(best.text.prefix(text.count+1)) ? expf($1.score-top) : 0) } / total
+        let mass = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(text) ? expf($1.final-top) : 0) } / total
+        let next = finals.reduce(Float.zero) { $0 + ($1.text.hasPrefix(best.text.prefix(text.count+1)) ? expf($1.final-top) : 0) } / total
         let value = (mass-next)*Float(text.count)
         if value > gain {
           gain = value

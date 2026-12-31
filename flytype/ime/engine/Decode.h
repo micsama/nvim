@@ -18,6 +18,8 @@ bool joint_history(JointState *state, const void *data, int start, int count,
                    const int32_t *tokens, const int32_t *parents, const int32_t *reuse);
 bool joint_scores(JointState *state, const void *data, int at, int literal,
                   int start, int count, const int32_t *ids, int choices, float *out);
+size_t word_end_bytes(int width);
+float word_end_logp(JointState *state, const void *data, int parent, int token);
 size_t phrase_bytes(int width);
 bool phrase_scores(JointState *state, const void *data, int at, int start, int count,
                    const float *items, int choices, float *out);

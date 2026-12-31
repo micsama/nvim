@@ -21,6 +21,7 @@ def export(dest, model="transduce-adapt", bits=32):
     layers = sum(k.endswith("norm1.weight") for k in weights if k.startswith("keys."))
     blocks = sum(k.endswith(".qkv.weight") for k in weights if k.startswith("history."))
     width = weights["history.embed.weight"].shape[1]
+    boundary = "boundary.w" in weights
     dest.mkdir(parents=True, exist_ok=True)
     with (dest / "joint.bin").open("wb") as f:
         def tensor(name):
@@ -55,6 +56,9 @@ def export(dest, model="transduce-adapt", bits=32):
             layer(name)
         if (layers, width, blocks) == (8, 256, 4):
             assert f.tell() == {32: 100183004, 8: 26219804, 4: 13762844}[bits]
+        if boundary:
+            for name in ("boundary.w", "boundary.b", "boundary.v"):
+                weights.pop(name).tofile(f)
     if model.startswith("transduce-phrases"):
         from training.model.joint_lexicon import PUBLIC
         with (dest / "phrases.bin").open("wb") as f:
@@ -67,6 +71,8 @@ def export(dest, model="transduce-adapt", bits=32):
     names = dict(line.split("\t") for line in (ROOT/"data/english-names.tsv").read_text().splitlines())
     meta = dict(tokens=abc.tokens, readings=abc.choices, english=words, names=names, model=model, bits=bits,
                 layers=layers, width=width, blocks=blocks)
+    if boundary:
+        meta["endWeight"] = .5
     (dest / "joint.json").write_text(json.dumps(meta, ensure_ascii=False))
 
 

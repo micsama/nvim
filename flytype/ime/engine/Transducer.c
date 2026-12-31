@@ -254,6 +254,24 @@ bool joint_scores(JointState *s, const void *data, int at, int literal,
   return true;
 }
 
+// The optional boundary head follows the text projection. Only the last
+// decision on each finished path needs a score, and its parent is still live.
+enum { EndHidden=64 };
+size_t word_end_bytes(int width) { return (2*width+2)*EndHidden*sizeof(float); }
+
+float word_end_logp(JointState *s, const void *data, int parent, int token) {
+  const int H=s->H;
+  const float *m=data;
+  float buf[MaxH], x[2*MaxH], h[EndHidden];
+  memcpy(x,s->h+parent*H,H*sizeof(float));
+  const float *embedding=row(s,m+s->w.symbols,token,H,buf);
+  for (int j=0;j<H;j++) x[H+j]=5*embedding[j];
+  const float *v=dense(m+s->w.size,x,h,1,2*H,EndHidden);
+  float logit=0;
+  for (int j=0;j<EndHidden;j++) logit+=v[j]*h[j]/(1+expf(-h[j]));
+  return -log1pf(fminf(99.f,expf(-logit)));
+}
+
 // Same features and order as PhraseEvidence. The base scores are log probabilities.
 // Re-normalizing after the residual keeps paths at different offsets comparable.
 // Layout: query (K+H)x8 and bias, hidden 18x32 and bias, out 32x1 and bias.
