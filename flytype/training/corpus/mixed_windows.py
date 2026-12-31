@@ -367,12 +367,69 @@ def paired_controls(hints):
     return rows.reshape(-1, 6, 64), np.asarray(list(table), np.float32)
 
 
-def align():
+def committed_rows():
+    """Simulate a commit inside a training window, preserving its original reading."""
+    held = protect_evaluation()
+    # Also reserve one and two complete syllables after the first English
+    # span of each held-out article. Do not train on the short probe keys.
+    for split in ("dev", "transfer"):
+        for r in map(json.loads, (DEST / f"{split}.jsonl").open()):
+            hit = re.search("([a-z]+)([一-鿿]{1,2})", r["target"])
+            if hit:
+                cut = hit.end(1)
+                start = cut + sum(not c.isascii() for c in r["target"][:cut])
+                for n in range(1, len(hit[2]) + 1):
+                    held.add(r["keys"][start : start + 2 * n])
+
+    rng = random.Random(SEED)
+    known = set().union(*frequencies())
+    seen = set()
+    for line, r in enumerate(map(json.loads, (DEST / "fit.jsonl").open()), 1):
+        text = r["target"]
+        for span in re.finditer("([a-z]+)([一-鿿]*)", text):
+            if r["style"] in ("identifier", "synthetic-switch"):
+                # Include continuing an identifier, so Latin left context
+                # alone cannot be used as a command to switch to Chinese.
+                word = span[1]
+                splits = [i for i in range(3, len(word) - 2) if word[:i] in known and word[i:] in known]
+                if not splits:
+                    continue
+                cut = span.start() + rng.choice(splits)
+                tail = text[cut : span.end(1)]
+                candidates = [(tail, tail)]
+            else:
+                cut = span.end(1)
+                start = cut + sum(not c.isascii() for c in text[:cut])
+                lengths = list(range(1, min(5, len(span[2])) + 1))
+                rng.shuffle(lengths)
+                candidates = [(span[2][:n], r["keys"][start : start + 2 * n]) for n in lengths]
+            left = (r["left"] + text[:cut])[-12:]
+            for target, keys in candidates:
+                if keys in held or (left, keys) in seen:
+                    continue
+                if left + target in causal_data.blocked or causal_data.overlaps(left + target):
+                    continue
+                seen.add((left, keys))
+                yield dict(
+                    source=r["source"],
+                    style=r["style"],
+                    split="train",
+                    file="mixed/fit.jsonl",
+                    line=line,
+                    cut=cut,
+                    left=left,
+                    keys=keys,
+                    target=target,
+                )
+                break
+
+
+def pack(records, manifest, hints=None):
     buckets, stats = defaultdict(list), Counter()
     english, parts = frequencies()
-    table = {(0.0,) * 5: 0}
-    with (DEST / "fit.jsonl").open("w") as f:
-        for r in training_rows():
+    table = {(0.0,) * 5: 0} if hints is None else {tuple(r): i for i, r in enumerate(hints)}
+    with (DEST / manifest).open("w") as f:
+        for r in records:
             left, raw, target = (r[k] for k in ("left", "keys", "target"))
             labels = ABC.align(left, raw, target)
             ids = ABC.input(left, raw)
@@ -381,9 +438,10 @@ def align():
             row[0, : len(ids)] = ids
             row[1:5, : len(labels)] = np.asarray(labels).T
             row[4, len(labels) :] = -100
-            row[5, len(left) + 1 : len(ids)] = [
-                table.setdefault(v, len(table)) for v in features(raw, english, parts)
-            ]
+            spans = features(raw, english, parts)
+            if hints is not None:
+                spans = [tuple(np.float32(v)) for v in spans]
+            row[5, len(left) + 1 : len(ids)] = [table.setdefault(v, len(table)) for v in spans]
             row[6, 0] = {
                 "chinese-control": 0,
                 "technical-control": 0,
@@ -396,15 +454,23 @@ def align():
             stats[r["style"]] += 1
             print(json.dumps(r, ensure_ascii=False), file=f)
             buckets[width].append(row)
-    np.save(DEST / "hints.npy", np.asarray(list(table), np.float32))
-    np.savez(DEST / "data.npz", **{str(w): np.stack(v) for w, v in buckets.items()})
     print(stats, flush=True)
+    return {str(w): np.stack(v) for w, v in buckets.items()}, np.asarray(list(table), np.float32)
+
+
+def align():
+    rows, hints = pack(training_rows(), "fit.jsonl")
+    np.save(DEST / "hints.npy", hints)
+    np.savez(DEST / "data.npz", **rows)
 
 
 def audit():
     """Check all stages together, including evaluation articles added after the Han data."""
     held = protect_evaluation()
-    for path in (CACHE / "train.jsonl", CONTRAST / "train.jsonl", DEST / "fit.jsonl"):
+    paths = [CACHE / "train.jsonl", CONTRAST / "train.jsonl", DEST / "fit.jsonl"]
+    if (DEST / "committed.jsonl").exists():
+        paths.append(DEST / "committed.jsonl")
+    for path in paths:
         counts = Counter()
         for row in map(json.loads, path.open()):
             text = row["left"] + row["target"]

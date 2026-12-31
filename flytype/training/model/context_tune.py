@@ -221,7 +221,7 @@ def paired_loss(model, packed, english, batch):
     )
 
 
-def switch(source, pair_context):
+def switch(source, pair_context, after_commit):
     """Train copy vs Han inside the same joint distribution. No extra inference stage."""
     folder = CACHE / "mixed"
     full = m.load(source / STAGE)
@@ -234,6 +234,12 @@ def switch(source, pair_context):
 
         controls, hints = paired_controls(hints)
         rows.append(controls)
+    extra = {}
+    if after_commit:
+        from training.corpus.mixed_windows import committed_rows, pack
+
+        extra, hints = pack(committed_rows(), "committed.jsonl", hints)
+        rows.extend(extra.values())
     english = (mx.array(hints),)
     params = {
         "keys": {n: v for n, v in full["keys"].items() if n.startswith(("layers.2.", "layers.3."))},
@@ -283,6 +289,7 @@ def switch(source, pair_context):
             source=source.name,
             windows=sum(map(len, rows)),
             pairs=len(controls) if pair_context else 0,
+            committed=sum(map(len, extra.values())),
         ),
     )
     (m.RUN / "paths").mkdir(exist_ok=True)
@@ -294,6 +301,7 @@ if __name__ == "__main__":
     cli.add_argument("stage", choices=("teacher", "tune", "states", "contrast", "words", "switch"))
     cli.add_argument("--source", help="run with the tuned backbone and trained word reader")
     cli.add_argument("--pair-context", action="store_true", help="rehearse both readings during switch")
+    cli.add_argument("--after-commit", action="store_true", help="resume typing after committing English")
     args = cli.parse_args()
     stage = args.stage
     if m.RUN in (m.OUT, BASE):
@@ -306,7 +314,7 @@ if __name__ == "__main__":
     elif stage == "switch":
         if not args.source or m.RUN == BASE.parent / args.source:
             cli.error("choose a different --source run for the switch stage")
-        switch(BASE.parent / args.source, args.pair_context)
+        switch(BASE.parent / args.source, args.pair_context, args.after_commit)
     elif stage == "words":
         from training.model.word_paths import train
 
