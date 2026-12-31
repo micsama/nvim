@@ -24,3 +24,8 @@ rednote-pairs	social,comment	本机对照实验 4600 条	807 行，年份及回�
 weibo-posts	social,post	本机对照实验 12483 条	图文分类，年份待核对	卡片 Apache-2.0	sources/weibo-posts	https://huggingface.co/datasets/ejiaf/weibo_datasets
 T2Ranking	everyday,query,prose	按训练查询筛选生活办公类	258042 个训练查询，2303643 段候选正文	数据卡 Apache-2.0	everyday	https://huggingface.co/datasets/THUIR/T2Ranking
 ASAP	everyday,review	只读训练集	36850 条餐饮评论	仓库 Apache-2.0	everyday/asap-train.csv	https://github.com/Meituan-Dianping/asap
+XiangShan-Design-Doc	engineering,architecture	中文设计文档	5002 个训练片段	CC BY 4.0	engineering/XiangShan-Design-Doc.tar.gz	https://github.com/OpenXiangShan/XiangShan-Design-Doc
+cn-learning	engineering,networks	网络课程笔记第 1 至 6 章	1530 个训练片段	文档 CC BY-NC-SA 4.0	engineering/cn-learning.tar.gz	https://github.com/cworld1/cn-learning
+progit2-zh	engineering,git	Pro Git 中文第 2 版	3792 个训练片段	CC BY-NC-SA 3.0	engineering/progit2-zh.tar.gz	https://github.com/progit/progit2-zh
+docs-cn	engineering,database	TiDB 中文文档	33934 个训练片段	CC BY-SA 3.0	engineering/docs-cn.tar.gz	https://github.com/pingcap/docs-cn
+kubernetes-website	engineering,cloud	Kubernetes 中文概念与教程	20128 个训练片段	CC BY 4.0	engineering/website.tar.gz	https://github.com/kubernetes/website

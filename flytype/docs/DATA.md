@@ -1,5 +1,11 @@
 # 小鹤前文 · 语料
 
+## engineering · 计算机课程和工程文档
+
+从 [香山处理器设计文档](https://github.com/OpenXiangShan/XiangShan-Design-Doc)、[计算机网络课程笔记](https://github.com/cworld1/cn-learning)、[Pro Git 中文版](https://github.com/progit/progit2-zh/blob/master/LICENSE.asc)、[TiDB 中文文档](https://github.com/pingcap/docs-cn/blob/master/LICENSE)和 [Kubernetes 中文文档](https://github.com/kubernetes/website)取材。包含实际工程手册和课程笔记。各项许可标注、来源和数量见[清单](../data/catalog.tsv)。仅本地实验，原文不随代码分发。
+
+备好 domains-v1、everyday 和 X2 留出词后执行 `python -m training.corpus.engineering`。[脚本](../training/corpus/engineering.py)固定五个来源的提交，按文件分组，只取训练侧，清除代码块、链接和重复片段。保留句子里的英文字母并统一小写，避免把相邻的两个英文单词拼在一起。得到 64,386 段、725,356 个字符，其中 19,432 段中英混写。TiDB 和 Kubernetes 占片段的 84%，不能代表全部程序员用语。
+
 ## everyday · 日常书面语
 
 [round-0.5 的 X3](results/round-0.5.md#x3--日常书面语)使用两份公开材料。清华 [T2Ranking 数据卡](https://huggingface.co/datasets/THUIR/T2Ranking) 标明 Apache-2.0，美团 [ASAP 仓库](https://github.com/Meituan-Dianping/asap) 附 Apache-2.0。保留来源记录，原始网页和评论不分发。所有文件放在本机 `data/corpus/everyday/`。
@@ -47,4 +53,4 @@
 
 ## 下一批缺口
 
-优先补真实技术讨论、工作沟通、中英混排和口语中的固定搭配。课程还缺系统覆盖的计算机组成、数据库、网络、软件工程等教材。现有课程多为短中文句段，代码、公式和中英交织的长句会被过滤。文学留出篇目也偏少。Qwen 只考虑辅助清洗和分类，见[候选复核实验](results/teacher.md)。
+优先补真实技术讨论、工作沟通和口语中的固定搭配。工程文档补到了计算机组成、数据库、网络和版本控制的一部分，仍缺系统课程和跨工具的真实用法。文学留出篇目也偏少。Qwen 只考虑辅助清洗和分类，见[候选复核实验](results/teacher.md)。

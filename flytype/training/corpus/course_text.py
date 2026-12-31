@@ -26,14 +26,15 @@ COURSES = {
 GUTENBERG = (24112, 25297, 25346)
 
 
-def fetch():
-    def get(url, path):
-        if path.exists():
-            return
-        tmp = path.with_suffix(".part")
-        subprocess.run(["curl", "-fsSL", "--retry", "2", url, "-o", tmp], check=True)
-        tmp.replace(path)
+def get(url, path):
+    if path.exists():
+        return
+    tmp = path.with_suffix(".part")
+    subprocess.run(["curl", "-fsSL", "--retry", "2", url, "-o", tmp], check=True)
+    tmp.replace(path)
 
+
+def fetch():
     (BASE / "history").mkdir(parents=True, exist_ok=True)
     for repo, (rev, _) in COURSES.items():
         get(f"https://codeload.github.com/{repo}/tar.gz/{rev}", BASE/(repo.split("/")[1]+".tar.gz"))
@@ -50,19 +51,23 @@ def fetch():
             get(wiki+quote(title), path)
 
 
-def courses():
-    for repo, (_, pattern) in COURSES.items():
+def chapters(folder, sources):
+    for repo, (_, pattern) in sources.items():
         name = repo.split("/")[1]
-        with tarfile.open(BASE/(name+".tar.gz"), "r|gz") as archive:
+        with tarfile.open(folder/(name+".tar.gz"), "r|gz") as archive:
             for entry in archive:
                 doc = entry.name.partition("/")[2]
                 if not entry.isfile() or not re.fullmatch(pattern, doc):
                     continue
-                text = archive.extractfile(entry).read().decode("utf-8-sig")
-                text = re.sub(r"(?ms)^[ \t]*(\x60{3,}|~~~).*?^[ \t]*\1[^\n]*", "\n", text)
-                text = re.sub(r"!\[.*?\]\(.*?\)|\x60[^\x60\n]+\x60|<[^>\n]*>|\$[^$\n]+\$", " ", text)
-                text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-                yield name, doc, text
+                yield name, doc, archive.extractfile(entry).read().decode("utf-8-sig")
+
+
+def courses():
+    for name, doc, text in chapters(BASE, COURSES):
+        text = re.sub(r"(?ms)^[ \t]*(\x60{3,}|~~~).*?^[ \t]*\1[^\n]*", "\n", text)
+        text = re.sub(r"!\[.*?\]\(.*?\)|\x60[^\x60\n]+\x60|<[^>\n]*>|\$[^$\n]+\$", " ", text)
+        text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+        yield name, doc, text
 
 
 def literature():

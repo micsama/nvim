@@ -1,0 +1,78 @@
+"""Chinese CS texts and engineering manuals. Keep Latin names in prose."""
+from collections import Counter, defaultdict
+import json
+import re
+
+import numpy as np
+
+from training.corpus import causal_data as data, course_text, modern
+from training.corpus.domain_data import KNOWN, split_for
+from training.model.key_actions import OUT, START
+
+BASE = modern.DATA/"engineering"
+DEST = OUT.parent/"engineering"
+SOURCES = {
+    "OpenXiangShan/XiangShan-Design-Doc": ("8062a13ca4eba8e715bcfba2a48fd2accf965ab1", r"docs/zh/.+\.md"),
+    "cworld1/cn-learning": ("5b82104369b3365934af4f2c37957f059aac63ca", r"0[1-6]-.+\.md"),
+    "progit/progit2-zh": ("ff9895f47bcf3e90b9ea838adc171e889983d79c", r"book/.+/sections/.+\.asc"),
+    "pingcap/docs-cn": ("f6df7d271ae52a513c20dd9931b6a34395a41b65",
+                        r"(?!.*(?:releases|release-notes|changelog|example-sql|\.github/)).+\.md"),
+    "kubernetes/website": ("c6e0a8a90e50af8bab133a1f876779a7dd9df4e4",
+                           r"content/zh-cn/docs/(?:concepts|tasks|setup|tutorials)/.+\.md"),
+}
+
+
+def clauses(text):
+    text = re.sub(r"(?ms)\A---\n.*?^---\s*$|<!--.*?-->|^\s*(`{3,}|~~~+|----+)\s*[^\n]*\n.*?^\s*\1\s*$",
+                  "\n", text)
+    text = re.sub(r"!\[.*?\]\(.*?\)|<[^>\n]*>|\$[^$\n]+\$|\{\{[^\n]*?\}\}", "。", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"`([A-Za-z]+)`", r"\1", text)
+    text = re.sub(r"`[^`\n]*`", "。", text)
+    for line in text.lower().splitlines():
+        if not re.search("[一-鿿]", line) or re.search(r"https?://|www\.|@", line):
+            continue
+        # Strip spacing around Chinese but never join adjacent English words.
+        line = re.sub(r"(?<=[一-鿿])\s+(?=\w)|(?<=\w)\s+(?=[一-鿿])", "", line)
+        for part in re.split("[，。？！、：；“”‘’…,.?!;:~～（）()]+", line):
+            t = part.strip(" *#=\t")
+            if (4 <= len(t) <= 24 and re.fullmatch("[a-z一-鿿]+", t)
+                    and len(re.findall("[一-鿿]", t)) >= 3 and not re.search(r"(.)\1\1", t)
+                    and KNOWN.issuperset(t)):
+                yield t
+
+
+def prepare():
+    BASE.mkdir(exist_ok=True)
+    DEST.mkdir(exist_ok=True)
+    for repo, (rev, _) in SOURCES.items():
+        course_text.get(f"https://codeload.github.com/{repo}/tar.gz/{rev}", BASE/(repo.split("/")[1]+".tar.gz"))
+    held = {r["targets"][0] for split in ("dev", "test")
+            for r in map(json.loads, (OUT.parent/f"domains-v1/{split}.jsonl").open())}
+    for path in (OUT.parent/"everyday/daily.jsonl", OUT/"runs/x2/words.jsonl"):
+        held.update(r["left"]+r["targets"][0] for r in map(json.loads, path.open()))
+    data.initialize(held)
+    counts, sizes = Counter(), Counter()
+    seen = set()
+    buffers = defaultdict(bytearray)
+    for source, doc, body in course_text.chapters(BASE, SOURCES):
+        if split_for(source+"/"+doc) != "train":
+            continue
+        for t in clauses(body):
+            if t in seen or data.overlaps(t):
+                continue
+            seen.add(t)
+            group = "mixed" if any(c.isascii() for c in t) else "tech"
+            counts[source, group] += 1
+            sizes[source] += len(t)
+            w = next(w for w in data.WIDTHS if w >= len(t))
+            row = (chr(START)+t.translate(data.translate)).encode("utf-16le")
+            buffers[group, w].extend(row.ljust(2*(w+1), b"\0"))
+    print("windows", sum(counts.values()), dict(counts))
+    print("characters", sum(sizes.values()), dict(sizes))
+    np.savez(DEST/"mix.npz", **{f"{g}-{w}": np.frombuffer(b, "<i2").reshape(-1, w+1)
+                               for (g, w), b in buffers.items()})
+
+
+if __name__ == "__main__":
+    prepare()
