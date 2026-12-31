@@ -43,11 +43,32 @@ def development(per_group=1000):
             yield half[group, r["left"], r["keys"][:-1]]
 
 
-def decode(rows, resources):
+def decode(rows, resources, mode="--decode"):
     query = "".join(f"{r['left']}\t{r['keys']}\n" for r in rows)
-    out = subprocess.run([str(ROOT/"build/CursorCheck"), resources, "--decode"],
+    out = subprocess.run([str(ROOT/"build/CursorCheck"), resources, mode],
                          input=query, stdout=subprocess.PIPE, text=True, check=True)
     return map(json.loads, out.stdout.splitlines())
+
+
+def fixed(resources):
+    """Replay the documented regression table, including on a Mac without training data."""
+    doc = (ROOT/"docs/TASKS.md").read_text()
+    table = doc.split("| 前文 | 按键 | 期望 |", 1)[1].split("\n\n", 1)[0]
+    rows = []
+    for line in table.splitlines()[2:]:
+        left, keys, want = (cell.strip() for cell in line.split("|")[1:4])
+        rows.append(dict(left="" if left == "（空）" else left, keys=keys.strip("`"), want=want))
+    print("前文\t按键\t期望\t完整首选\t完整名次\t显示首选\t显示名次")
+    hits = collections.Counter()
+    for row, full, shown in zip(rows, decode(rows, resources), decode(rows, resources, "--predict"), strict=True):
+        values = [row["left"], row["keys"], row["want"]]
+        for name, candidates in (("完整", full), ("显示", shown)):
+            rank = candidates.index(row["want"])+1 if row["want"] in candidates else 0
+            values.extend((candidates[0], str(rank or "—")))
+            hits[name+"首选"] += int(rank == 1)
+            hits[name+"前三"] += int(rank > 0)
+        print("\t".join(values))
+    print("合计", len(rows), dict(hits))
 
 
 def replay(rows, resources):
@@ -290,6 +311,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("resources", nargs="+")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fixed", action="store_true", help="compare full and displayed choices in docs/TASKS.md")
     mode.add_argument("--usage", action="store_true", help="python -m debug.bench --usage (needs build/Effort)")
     mode.add_argument("--compare-prefixes", action="store_true",
                       help="same model, compare final-path agreement with expected savings")
@@ -309,6 +331,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.paced and not (args.trace or args.trace_models):
         parser.error("--paced requires --trace or --trace-models")
+    if args.fixed:
+        for root in args.resources:
+            print(root)
+            fixed(root)
+        raise SystemExit
     if args.trace_models:
         if len(args.resources) != 2:
             parser.error("--trace-models needs two resource folders")

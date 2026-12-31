@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
 usage() {
-  echo "Usage: bash scripts/build.sh [--check | --w2 | --w2-trial | --prefix-trial | --word-trial | --phrase-trial | --int4-trial]" >&2
+  echo "Usage: bash scripts/build.sh [--check | --w2 | --w2-trial | --prefix-trial | --word-trial | --transfer-trial | --phrase-trial | --int4-trial]" >&2
   exit 2
 }
 [[ $# -le 1 ]] || usage
@@ -17,7 +17,6 @@ mkdir -p "$out"/{MacOS,Resources/Licenses}
 model=${FLYTYPE_MODEL:-transduce-phrases-lccc-qat}
 bits=${FLYTYPE_BITS:-4}
 trial=""
-parts=""
 case "${1:-}" in
   ""|--check) ;;
   --prefix-trial)
@@ -25,24 +24,27 @@ case "${1:-}" in
     model=${FLYTYPE_MODEL:-transduce-phrases-w2-cuda-qat}
     trial="小鹤前缀试打"
     ident=PathPrefixTrial ;;
-  --w2|--w2-trial|--word-trial)
+  --w2|--w2-trial)
     export FLYTYPE_RUN=w2
     model=transduce-phrases-w2-cuda-qat
     bits=4
-    if [[ "$1" != --w2 ]]; then
-      parts=private/identifier-parts/counts.json
-      if [[ ! -f "$parts" ]]; then .venv/bin/python -m training.corpus.tech identifiers; fi
-    fi
-    if [[ "$1" == --word-trial ]]; then
-      trial="小鹤 W2 整词试打"
-      ident=W2WordTrial
-      export FLYTYPE_RUN=w2-word-trial
-      model=transduce-phrases-context-joint-qat
-    elif [[ "$1" == --w2-trial ]]; then
+    if [[ "$1" == --w2-trial ]]; then
       trial="小鹤 W2 试打"
       ident=W2Trial
     else
       set -- --check
+    fi ;;
+  --word-trial|--transfer-trial)
+    model=transduce-phrases-context-joint-qat
+    bits=4
+    if [[ "$1" == --word-trial ]]; then
+      trial="小鹤 W2 整词试打"
+      ident=W2WordTrial
+      export FLYTYPE_RUN=w2-word-trial
+    else
+      trial="小鹤 W2 迁移试打"
+      ident=W2TransferTrial
+      export FLYTYPE_RUN=w2-switch-transfer
     fi ;;
   --phrase-trial)
     trial="小鹤词表试打"
@@ -56,10 +58,15 @@ case "${1:-}" in
   *) usage ;;
 esac
 args=("$out/Resources" --model "$model" --bits "$bits")
-if [[ -n "$parts" ]]; then args+=(--english-parts "$parts"); fi
+case "${1:-}" in
+  --w2-trial|--word-trial|--transfer-trial)
+    parts=private/identifier-parts/counts.json
+    if [[ ! -f "$parts" ]]; then .venv/bin/python -m training.corpus.tech identifiers; fi
+    args+=(--english-parts "$parts") ;;
+esac
 case "${1:-}" in
   --prefix-trial) args+=(--path-prefix) ;;
-  --word-trial) args+=(--word-reader --path-prefix) ;;
+  --word-trial|--transfer-trial) args+=(--word-reader --path-prefix) ;;
 esac
 .venv/bin/python -m training.model.export_transducer "${args[@]}"
 cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
@@ -95,7 +102,7 @@ xcrun swiftc "${flags[@]}" "${common[@]}" "${ui[@]}" debug/{Preview,Trial}.swift
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
 if [[ -n "$trial" ]]; then
-  if [[ "$1" == --word-trial ]]; then build_and_check_replay "$out/Resources"; fi
+  if [[ "$1" == --word-trial || "$1" == --transfer-trial ]]; then build_and_check_replay "$out/Resources"; fi
   dest="build/$trial.app"
   if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous"; fi
   mv "$stage/小鹤前文试打.app" "$dest"
