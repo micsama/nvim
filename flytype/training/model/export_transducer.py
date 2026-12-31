@@ -10,10 +10,29 @@ from safetensors.numpy import load_file
 
 from training.model.key_actions import Alphabet, OUT, ROOT, RUN
 from training.model.key_lexicon import Hints
-from training.model.joint_quant import packed
+from training.model.joint_quant import packed, restored
 
 
-def export(dest, model="transduce-adapt", bits=32, english_parts=None):
+def export_words(dest, embeddings):
+    """Precompute each character's projection once, using the deployed INT4 rows."""
+    weights = load_file(RUN / "paths/model.safetensors")
+
+    def pop(key):
+        w = weights.pop("paths." + key)
+        assert w.dtype == np.float32 and np.isfinite(w).all()
+        return w
+
+    with (dest/"word.bin").open("wb") as f:
+        vectors = np.tanh(5*embeddings @ pop("word.weight").T + pop("word.bias"))
+        vectors.tofile(f)
+        for layer in ("query", "hidden", "out"):
+            for part in ("weight", "bias"):
+                pop(f"{layer}.{part}").tofile(f)
+        assert f.tell() == (7995*16 + 769*24 + 30*48 + 49*4)*4
+    assert not weights
+
+
+def export(dest, model="transduce-adapt", bits=32, english_parts=None, word_reader=False):
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     assert len(abc.tokens) == 7995
     path = RUN / model / "model.safetensors"
@@ -23,6 +42,10 @@ def export(dest, model="transduce-adapt", bits=32, english_parts=None):
     width = weights["history.embed.weight"].shape[1]
     boundary = "boundary.w" in weights
     dest.mkdir(parents=True, exist_ok=True)
+    if word_reader:
+        if model != "transduce-phrases-context-joint-qat" or bits != 4 or width != 384:
+            raise ValueError("word reader requires the context-tuned INT4 model")
+        export_words(dest, restored(weights["history.embed.weight"], bits))
     with (dest / "joint.bin").open("wb") as f:
         def tensor(name):
             v = weights.pop(name)
@@ -76,6 +99,8 @@ def export(dest, model="transduce-adapt", bits=32, english_parts=None):
         meta["englishParts"] = {k: log1p(n)/5 for k,n in counts.items() if k not in words}
     if boundary:
         meta["endWeight"] = .5
+    if word_reader:
+        meta["wordReader"] = True
     edits = RUN/"key-edits/model.safetensors"
     if edits.exists():
         from training.model.key_edits import LETTERS, NEAR
@@ -95,4 +120,5 @@ if __name__ == "__main__":
     parser.add_argument("--model", default="transduce-adapt")
     parser.add_argument("--bits", type=int, choices=(4,8,32), default=32)
     parser.add_argument("--english-parts", type=Path, help="experimental training-only identifier counts")
+    parser.add_argument("--word-reader", action="store_true", help="shared public and personal word reader")
     export(**vars(parser.parse_args()))

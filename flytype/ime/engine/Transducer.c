@@ -344,3 +344,5 @@ bool phrase_scores(JointState *s, const void *data, int at, int start, int count
   }
   return true;
 }
+
+#include "WordReader.h"

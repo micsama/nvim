@@ -29,3 +29,16 @@ int key_edit(const void *data, const uint8_t *keys, int n, float *logp);
 size_t phrase_bytes(int width);
 bool phrase_scores(JointState *state, const void *data, int at, int start, int count,
                    const float *items, int choices, float *out);
+
+// A word is retrieved only from the typed keys. Its slot is the current
+// character's index in the legal action table, never its vocabulary ID.
+typedef struct {
+  int32_t slot, length, step, tokens[4];
+  float frequency, relative, strength;
+  bool half, final;
+} JointWord;
+enum { JointPublicWords = 8, JointMemories = 2, JointWords = JointPublicWords + JointMemories };
+size_t word_reader_bytes(void);
+// One zero-padded group of JointWords per active path.
+bool word_scores(JointState *state, const void *data, const void *reader, const JointWord *words,
+                 int at, int offset, int start, int count, int choices, float *out);

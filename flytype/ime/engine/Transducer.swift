@@ -4,6 +4,7 @@ import Foundation
 final class CursorModel {
   let checkpoint: String
   private let phrases: PhraseTable?
+  private let readWords: Bool
   let contextLength = Int(JointContext) - 1
   let readings: [String: String]
   let names: [String: String]
@@ -25,9 +26,14 @@ final class CursorModel {
   #endif
   private var context: [Int32] = []
   private var bank = 0
+  #if SEARCH_TRACE
+  // Prefixes expanded in the most recent search. The model never sees labels.
+  var branches: [String: String]?
+  #endif
 
   private struct Config: Decodable {
     let model: String?
+    let wordReader: Bool?
     let bits: Int32?
     let layers: Int32?
     let width: Int32?
@@ -59,7 +65,13 @@ final class CursorModel {
     let cfg = try decoder.decode(Config.self, from: Data(contentsOf: root.appendingPathComponent("joint.json")))
     checkpoint = cfg.model ?? "transduce-adapt"
     let bits = cfg.bits ?? 32, layers = cfg.layers ?? 8, width = cfg.width ?? 256, blocks = cfg.blocks ?? 4
-    phrases = checkpoint.hasPrefix("transduce-phrases") ? try PhraseTable(root: root, width: width) : nil
+    readWords = cfg.wordReader == true
+    if readWords {
+      guard checkpoint == "transduce-phrases-context-joint-qat", width == 384, bits == 4
+      else { throw CocoaError(.fileReadCorruptFile) }
+    }
+    phrases = checkpoint.hasPrefix("transduce-phrases")
+      ? try PhraseTable(root: root, width: width, readWords: readWords) : nil
     tokens = cfg.tokens
     english = cfg.english
     englishParts = cfg.englishParts ?? [:]
@@ -140,10 +152,10 @@ final class CursorModel {
                  score: CandidateScore(raw: score.raw, base: score.base + logp), correctedKeys: fixed)
   }
 
-  // An unknown identifier can contain two familiar components. Only propose
-  // a suffix after complete Han syllables. Preserve a known word followed by
-  // legal Chinese, including a single final initial. The model decides the rank.
-  func identifierHint(_ raw: [UInt8]) -> (offset: Int, frequency: Float)? {
+  // An identifier can be two familiar components surrounded by Chinese.
+  // Leave intact a known word followed by legal Chinese, including a final
+  // half syllable. The model still decides when to copy or switch back.
+  func identifierHint(_ raw: [UInt8]) -> (offset: Int, end: Int, frequency: Float)? {
     guard !englishParts.isEmpty, raw.count >= 6 else { return nil }
     func han(_ from: Int) -> Bool {
       for i in stride(from: from, to: raw.count, by: 2) {
@@ -152,19 +164,23 @@ final class CursorModel {
       return true
     }
     if han(0) { return nil }
-    var best: (Int, Float)?
+    var best: (offset: Int, end: Int, frequency: Float)?
     for start in stride(from: 0, through: raw.count-3, by: 2) {
       if start > 0 && choices[String(decoding: raw[start-2..<start], as: UTF8.self)] == nil { break }
       for end in start+3...min(start+24, raw.count) {
         let first = String(decoding: raw[start..<end], as: UTF8.self)
         if english[first] != nil && han(end) { return nil }
-        guard raw.count-start <= 24, end <= raw.count-3,
-              let a = english[first] ?? englishParts[first] else { continue }
-        let second = String(decoding: raw[end...], as: UTF8.self)
-        guard let b = english[second] ?? englishParts[second] else { continue }
-        let frequency = min(a, b)
-        if let current = best, current.0 < start || current.1 >= frequency { continue }
-        best = (start, frequency)
+        guard end <= raw.count-3, let a = english[first] ?? englishParts[first] else { continue }
+        // Prefer a longer identifier. Break ties by the less frequent component.
+        let shortest = readWords ? end+3 : raw.count
+        for stop in stride(from: min(start+24, raw.count), through: shortest, by: -1) {
+          let second = String(decoding: raw[end..<stop], as: UTF8.self)
+          guard let b = english[second] ?? englishParts[second], han(stop) else { continue }
+          let frequency = min(a, b)
+          if let hit = best, (hit.end-hit.offset, hit.frequency) >= (stop-start, frequency) { break }
+          best = (start, stop, frequency)
+          break
+        }
       }
     }
     return best
@@ -177,7 +193,7 @@ final class CursorModel {
       let end = min(raw.count, i+24)
       if end-i < 3 { break }
       for stop in stride(from: end, through: i+3, by: -1) {
-        let extra = joined?.offset == i && stop == raw.count ? joined?.frequency : nil
+        let extra = joined?.offset == i && stop == joined?.end ? joined?.frequency : nil
         guard let freq = extra ?? english[String(decoding: raw[i..<stop], as: UTF8.self)] else { continue }
         let length = Float(stop-i)/8
         for j in i..<stop {
@@ -237,6 +253,9 @@ final class CursorModel {
 
   private func infer(_ raw: String, left: String, personal: [String: Float],
                      store: PersonalLexicon?, data: UnsafeRawPointer, spelling: String? = nil) -> Prediction {
+    #if SEARCH_TRACE
+    branches?.removeAll(keepingCapacity: true)
+    #endif
     let input = Array(raw.utf8)
     // Training prefixes are contiguous text. A separator starts a new span,
     // instead of sending an unknown token and an unrelated clause to both towers.
@@ -331,8 +350,8 @@ final class CursorModel {
       guard joint_scores(state, data, Int32(at), keys[off], base, count, legal, Int32(n), &scores)
       else { return Prediction() }
       if let phrases, let spans, !spans[off].isEmpty {
-        guard phrases.score(spans[off], paths: live.map(\.text), state: state,
-                            at: at, base: base, choices: n, scores: &scores) else { return Prediction() }
+        guard phrases.score(spans[off], paths: live.map(\.text), state: state, data: data,
+                            at: at, offset: off, base: base, choices: n, scores: &scores) else { return Prediction() }
       }
       #if JOINT_PROFILE
       JointProfile.sample.joint += KeyTiming.ms(scoreStart)
@@ -344,6 +363,9 @@ final class CursorModel {
         beams[off+1].append(Path(text: path.text+tokens[Int(keys[off])], parent: node,
                                   token: keys[off], score: path.score+scores[shift]))
         let ranked = (1..<n).sorted { scores[shift+$0] > scores[shift+$1] }
+        #if SEARCH_TRACE
+        branches?[path.text] = ranked.prefix(Int(JointBeam)).map { tokens[Int(legal[$0])] }.joined()
+        #endif
         if off == 0 {
           result.first = ranked.map { Entry(text: tokens[Int(legal[$0])], engineIndex: end) }
         }
@@ -380,7 +402,39 @@ final class CursorModel {
         score: CandidateScore(raw: nil, base: finals.last!.final, personal: learned.value,
                               personalOnly: true)), at: 1)
     }
-    if let best = result.sentences.first, best.text.count > 2 {
+    if readWords, let best = result.sentences.first, best.text.count > 2, let score = best.score?.raw {
+      // Every prefix of the winner survived its own expansion. Read the
+      // cumulative probabilities before later pruning erased alternatives.
+      // A length-n prefix is useful when it is right but the full path is
+      // wrong. It saves n-1 characters over falling back to the first one.
+      var spare = Frame.rowWidth - Frame.cellWidth(best)
+      for entry in result.leading.dropFirst() {
+        let width = Frame.cellWidth(entry)
+        if width <= spare { spare -= width }
+      }
+      let full = expf(score)
+      var visible: Entry?, fallback: Entry?
+      var visibleGain: Float = 0, gain: Float = 0
+      var text = "", used = 0
+      for c in best.text.dropLast() {
+        text.append(c)
+        used += c.isASCII ? 1 : 2
+        guard text.count >= 2, !c.isASCII, used < input.count,
+              let path = beams[used].first(where: { $0.text == text }) else { continue }
+        let mass = expf(path.score)
+        let value = (mass-full)*Float(text.count-1)
+        guard value > visibleGain else { continue }
+        let boundary = CandidateScore.Boundary(mass: mass, next: nil, full: full)
+        let candidate = Entry(text: text, engineIndex: used,
+          score: CandidateScore(raw: nil, base: path.score, boundary: boundary))
+        if value > gain { fallback = candidate; gain = value }
+        if Frame.cellWidth(candidate) <= spare {
+          visible = candidate
+          visibleGain = value
+        }
+      }
+      if let prefix = visible ?? fallback { result.leading.append(prefix) }
+    } else if let best = result.sentences.first, best.text.count > 2 {
       // A prefix must end at a real output boundary. Use agreement across
       // complete paths to select a useful cut, keeping Space on the full path.
       let top = finals.first!.final
@@ -396,7 +450,7 @@ final class CursorModel {
         let value = (mass-next)*Float(text.count)
         if value > gain {
           gain = value
-          let boundary = CandidateScore.Boundary(mass: mass, next: next, weakest: nil, continuation: nil)
+          let boundary = CandidateScore.Boundary(mass: mass, next: next, full: nil)
           chosen = Entry(text: text, engineIndex: used,
                          score: CandidateScore(raw: nil, base: top, boundary: boundary))
         }
@@ -413,6 +467,12 @@ private final class PhraseTable {
     let prefix: String
     let features: [Float]
   }
+  struct Matches {
+    var local: [Evidence] = []
+    var words: [(prefix: String, word: JointWord)] = []
+    var memories: [(prefix: String, word: JointWord)] = []
+    var isEmpty: Bool { local.isEmpty && words.isEmpty && memories.isEmpty }
+  }
   private struct Term {
     let word: String
     let count: Int
@@ -420,7 +480,16 @@ private final class PhraseTable {
   private var groups: [String: [Term]] = [:]
   let weights: Data
 
-  init(root: URL, width: Int32) throws {
+  private let wordReader: Data?
+
+  init(root: URL, width: Int32, readWords: Bool) throws {
+    if readWords {
+      let data = try Data(contentsOf: root.appendingPathComponent("word.bin"), options: .mappedIfSafe)
+      guard data.count == word_reader_bytes() else { throw CocoaError(.fileReadCorruptFile) }
+      wordReader = data
+    } else {
+      wordReader = nil
+    }
     weights = try Data(contentsOf: root.appendingPathComponent("phrases.bin"))
     guard weights.count == phrase_bytes(width) else { throw CocoaError(.fileReadCorruptFile) }
     let data = try String(contentsOf: root.appendingPathComponent("public.tsv"), encoding: .utf8)
@@ -441,13 +510,14 @@ private final class PhraseTable {
   }
 
   func lookup(_ raw: String, ids: [Character: Int32], choices: [String: [Int32]],
-              store: PersonalLexicon?) -> [[Evidence]] {
+              store: PersonalLexicon?) -> [Matches] {
     let input = Array(raw.utf8)
-    var result = [[Evidence]](repeating: [], count: input.count)
+    var result = [Matches](repeating: Matches(), count: input.count)
     guard input.count >= 3 else { return result }
     let personal = store?.hasTerms == true
     let now = Date()
     for start in 0...(input.count-3) {
+      var wordCount = 0
       let span = Xiaohe.hanKeys(String(decoding: input[start...].prefix(personal ? 24 : 8), as: UTF8.self))
       for size in stride(from: personal ? 24 : 8, through: 4, by: -2) {
         guard start+size <= input.count+1 else { continue }
@@ -455,19 +525,44 @@ private final class PhraseTable {
         func add(_ word: String, _ count: Int, _ top: Int, _ strength: Float) {
           let n = word.count
           guard 2*n == size else { return }
-          var slots: [Int] = []
-          for (i,c) in word.enumerated() {
+          let memory = strength > 0
+          if wordReader != nil && !memory && wordCount >= JointPublicWords { return }
+          var slots: [Int] = [], tokens: [Int32] = []
+          for (i, c) in word.enumerated() {
             let offset = start + 2*i
             let key = String(decoding: input[offset..<min(offset+2,input.count)], as: UTF8.self)
             guard let id = ids[c], let index = choices[key]?.firstIndex(of: id) else { return }
             slots.append(index)
+            tokens.append(id)
           }
+          if wordReader != nil && n <= 4 {
+            // A confirmed spelling may also occur in the public dictionary.
+            let items = groups[code]
+            let known = memory ? items?.first(where: { $0.word == word })?.count : count
+            let frequency = log1pf(Float(known ?? 0))/5
+            let relative = known == nil ? 0 : frequency - log1pf(Float(items?.first?.count ?? top))/5
+            tokens += Array(repeating: 0, count: 4-n)
+            var item = JointWord(slot: 0, length: Int32(n), step: 0,
+              tokens: (tokens[0], tokens[1], tokens[2], tokens[3]), frequency: frequency,
+              relative: relative, strength: strength, half: code.count%2 == 1,
+              final: start+code.count == input.count)
+            if !memory { wordCount += 1 }
+            for i in slots.indices {
+              item.slot = Int32(slots[i])
+              item.step = Int32(i)
+              let hit = (String(word.prefix(i)), item)
+              if memory { result[start+2*i].memories.append(hit) }
+              else { result[start+2*i].words.append(hit) }
+            }
+            return
+          }
+          // The W2 scorer also handles personal phrases longer than four characters.
           let freq = log1pf(Float(count))/5
           for i in slots.indices {
             let f: [Float] = [Float(slots[i]), freq, freq-log1pf(Float(top))/5, strength,
                               i == 0 ? 1 : 0, i == n-1 ? 1 : 0, Float(code.count%2),
                               Float(min(n,4))/4, Float(i)/Float(n-1)]
-            result[start+2*i].append(Evidence(prefix: String(word.prefix(i)), features: f))
+            result[start+2*i].local.append(Evidence(prefix: String(word.prefix(i)), features: f))
           }
         }
         if size <= 8, let items = groups[code], let top = items.first {
@@ -483,8 +578,40 @@ private final class PhraseTable {
     return result
   }
 
-  func score(_ matches: [Evidence], paths: [String], state: OpaquePointer,
-             at: Int, base: Int32, choices: Int, scores: inout [Float]) -> Bool {
+  func score(_ matches: Matches, paths: [String], state: OpaquePointer, data: UnsafeRawPointer,
+             at: Int, offset: Int, base: Int32, choices: Int, scores: inout [Float]) -> Bool {
+    if !matches.local.isEmpty,
+       !localScore(matches.local, paths: paths, state: state, at: at, base: base,
+                   choices: choices, scores: &scores) { return false }
+    guard let wordReader, !matches.words.isEmpty || !matches.memories.isEmpty else { return true }
+    var items = [JointWord](repeating: JointWord(), count: paths.count*Int(JointWords))
+    var active = false
+    for (i, path) in paths.enumerated() {
+      let start = i*Int(JointWords)
+      var cursor = start
+      for hit in matches.words where hit.prefix.isEmpty || path.hasSuffix(hit.prefix) {
+        items[cursor] = hit.word
+        cursor += 1
+        if cursor == start+Int(JointPublicWords) { break }
+      }
+      if !matches.memories.isEmpty {
+        let found = matches.memories.filter { $0.prefix.isEmpty || path.hasSuffix($0.prefix) }
+        for hit in found.sorted(by: { $0.word.strength > $1.word.strength }).prefix(Int(JointMemories)) {
+          items[cursor] = hit.word
+          cursor += 1
+        }
+      }
+      if cursor > start { active = true }
+    }
+    guard active else { return true }
+    return wordReader.withUnsafeBytes {
+      word_scores(state, data, $0.baseAddress!, items, Int32(at), Int32(offset), base,
+                  Int32(paths.count), Int32(choices), &scores)
+    }
+  }
+
+  private func localScore(_ matches: [Evidence], paths: [String], state: OpaquePointer,
+                          at: Int, base: Int32, choices: Int, scores: inout [Float]) -> Bool {
     var items = [Float](repeating: 0, count: paths.count*90)
     for (i, path) in paths.enumerated() {
       let found = matches.filter { $0.prefix.isEmpty || path.hasSuffix($0.prefix) }

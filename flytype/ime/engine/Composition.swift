@@ -4,9 +4,10 @@ import AppKit
 struct CandidateScore: Codable, Equatable {
   struct Boundary: Codable, Equatable {
     let mass: Float
-    let next: Float
-    let weakest: Float?
-    let continuation: Float?
+    // W2 and W4 compare adjacent prefix masses. The word trial compares
+    // cumulative probability at the cut with that of the complete sentence.
+    let next: Float?
+    let full: Float?
   }
   let raw: Float?
   let base: Float

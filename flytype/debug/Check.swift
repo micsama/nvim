@@ -3,6 +3,24 @@ import Foundation
 @main struct CursorChecks {
   static func main() throws {
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
+    #if SEARCH_TRACE
+    if CommandLine.arguments.contains("--paths") {
+      struct Trace: Encodable {
+        let branches: [String: String]
+        let finals: [String]
+      }
+      let model = try CursorModel(at: root)
+      model.branches = [:]
+      while let line = readLine() {
+        let fields = line.components(separatedBy: "\t")
+        guard fields.count == 2 else { smokeFailure("expected context and keys") }
+        let result = model.decode(fields[1], left: fields[0])
+        let trace = Trace(branches: model.branches!, finals: result.sentences.map(\.text))
+        print(String(decoding: try JSONEncoder().encode(trace), as: UTF8.self))
+      }
+      return
+    }
+    #endif
     if CommandLine.arguments.contains("--identifier-hits") {
       let model = try CursorModel(at: root)
       while let raw = readLine() {
@@ -377,7 +395,12 @@ import Foundation
         smokeCheck(x.personal == y.personal && x.personalOnly == y.personalOnly)
         smokeCheck((x.boundary == nil) == (y.boundary == nil))
         if let s = x.boundary, let t = y.boundary {
-          smokeCheck(abs(s.mass-t.mass) < 0.0001 && abs(s.next-t.next) < 0.0001)
+          smokeCheck(abs(s.mass-t.mass) < 0.0001)
+          if let full = s.full {
+            smokeCheck(s.mass >= full && abs(full-(t.full ?? -1)) < 0.0001)
+          } else {
+            smokeCheck(abs((s.next ?? -1)-(t.next ?? -2)) < 0.0001)
+          }
         }
       }
     }
