@@ -2,7 +2,7 @@
 
 [后续实验与原生计时](lccc-joint.md)涵盖两份 LCCC 扩展分片、局部交叉注意力、束宽和词表方案。
 
-0.3.0 系统输入法和前文试打均使用 `transduce-adapt`。Swift 负责搜索、词库和首行，C 与 Accelerate 负责按键编码、因果文字历史和联合打分。权重从 safetensors 导出到本地应用资源，不依赖 Python 服务。命令行对照用 `python -m general.check_transduce transduce-adapt --split trial`。
+0.3.0 系统输入法和前文试打均使用 `transduce-adapt`。Swift 负责搜索、词库和首行，C 与 Accelerate 负责按键编码、因果文字历史和联合打分。权重从 safetensors 导出到本地应用资源，不依赖 Python 服务。命令行对照用 `python -m training.eval.check_transduce transduce-adapt --split trial`。
 
 ## 查重后的 v1 测试
 
@@ -22,10 +22,10 @@
 
 ```sh
 shasum -a 256 -c data/benchmark-v1.sha256
-.venv/bin/python -m general.audit_transducer
+.venv/bin/python -m training.eval.audit_transducer
 # 将 private/benchmark-v1/joint-{dev,test}.jsonl 放到训练机相对路径后运行
-python -m general.check_transduce transduce-adapt --device cuda --split joint-test
-python -m general.check_transduce transduce-adapt --device cuda --split joint-dev
+python -m training.eval.check_transduce transduce-adapt --device cuda --split joint-test
+python -m training.eval.check_transduce transduce-adapt --device cuda --split joint-dev
 ```
 
 ## macOS 原生版
@@ -62,7 +62,7 @@ python -m general.check_transduce transduce-adapt --device cuda --split joint-de
 
 ## 做了哪些尝试
 
-[文字模型](../../general/causal.py)使用四层宽 256 的因果 Transformer。纯文字基线对完整字表归一化后过滤非法输出。[联合模型](../../general/transduce.py)复用 switch 的八层宽 384 双向按键编码器。每次根据已消耗的键找到当前编码，结合已上屏前文和当前候选的文字历史，预测复制及合法汉字的条件概率。融合层同时预测按键表示的残差和文字分数权重。没有使用 GRU、外部纠错或单独重排。
+[文字模型](../../training/model/causal.py)使用四层宽 256 的因果 Transformer。纯文字基线对完整字表归一化后过滤非法输出。[联合模型](../../training/model/transduce.py)复用 switch 的八层宽 384 双向按键编码器。每次根据已消耗的键找到当前编码，结合已上屏前文和当前候选的文字历史，预测复制及合法汉字的条件概率。融合层同时预测按键表示的残差和文字分数权重。没有使用 GRU、外部纠错或单独重排。
 
 | 版本 | 中文开发 880 首选 / 前三 | 综合开发 1,040 首选 / 前三 | 本步训练秒数 |
 |---|---:|---:|---:|
@@ -98,7 +98,7 @@ python -m general.check_transduce transduce-adapt --device cuda --split joint-de
 
 ## 逐键速度
 
-[回放器](../../general/check_transduce.py)仅保留上一帧实际到达的文字历史状态。前文改变时清空。每次都重算按键表示，把旧文字前缀在新键串上一次并行打分，按新分数展开束搜索，缺失的历史即时补算。单个键位的多个假设共享可输出字表，CPU 只读取对应投影行。没有沿用旧的路径概率。
+[回放器](../../training/eval/check_transduce.py)仅保留上一帧实际到达的文字历史状态。前文改变时清空。每次都重算按键表示，把旧文字前缀在新键串上一次并行打分，按新分数展开束搜索，缺失的历史即时补算。单个键位的多个假设共享可输出字表，CPU 只读取对应投影行。没有沿用旧的路径概率。
 
 Mac PyTorch 单线程，按综合开发组逐键重放，601 次推断，前 10 次不计时。adapt 全重算 P50 / P95 为 12.37 / 35.07 ms，批量复用为 8.16 / 16.29 ms，所测各帧完整前四的内容和顺序均一致。计时不含窗口通信和绘制。还需测原生集成、长尾输入和选词后续打。
 
@@ -107,19 +107,19 @@ Mac PyTorch 单线程，按综合开发组逐键重放，601 次推断，前 10 
 沿用 [switch](switch.md) 的权重、训练窗口、词表和两个公开开发集。在已有 Linux PyTorch CUDA 环境运行，文件按原相对路径放置。训练目录、权重、原始回放和日志均留在本地。
 
 ```sh
-python -m general.causal
-python -m general.transduce
-python -m general.transduce --words
-python -m general.transduce --limited
-python -m general.transduce --extend
-python -m general.key_matches
-python -m general.transduce --english
-python -m general.transduce --adapt
+python -m training.model.causal
+python -m training.model.transduce
+python -m training.model.transduce --words
+python -m training.model.transduce --limited
+python -m training.model.transduce --extend
+python -m training.model.key_matches
+python -m training.model.transduce --english
+python -m training.model.transduce --adapt
 for model in causal transduce transduce-words transduce-limited transduce-more transduce-english transduce-adapt; do
-    python -m general.check_transduce "$model" --device cuda
+    python -m training.eval.check_transduce "$model" --device cuda
 done
 for model in transduce-more transduce-adapt; do
-    python -m general.check_transduce "$model" --device cuda --split v1
+    python -m training.eval.check_transduce "$model" --device cuda --split v1
 done
 ```
 
@@ -129,7 +129,7 @@ done
 # 当前安装版的原生完整候选
 printf 'PyTorch启用\tcuda\n' | build/CursorCheck "$HOME/Library/Input Methods/Xiaohe.app/Contents/Resources" --decode
 for split in new collision bench fresh; do
-    python -m general.check_transduce transduce-adapt --split "$split"
+    python -m training.eval.check_transduce transduce-adapt --split "$split"
 done
-python -m general.check_transduce transduce-adapt --keys woysgithubkdfa cuda
+python -m training.eval.check_transduce transduce-adapt --keys woysgithubkdfa cuda
 ```

@@ -37,7 +37,7 @@ GRU 词频模型首选 574，前三 745。把 GRU 前三和小型去噪各轮前
 
 试打窗口的「前缀示例」可演示分段选择。第一行仍给完整答案，下面最多加两个前缀。点击前缀会把它加入前文，仅保留尚未消费的按键。窗口支持撤销上一次选段。其他模型仍展示完整答案。
 
-[前缀计算](../../general/key_prefix.py)复用并行修正的输出，从尾到头汇总每个按键位置所有合法后续路径的概率，包括复制单键、双键汉字和末字半码。按首选的实际消耗位置得到每个前缀的概率，计算时不受展示前三项的限制。回退一个字后概率增加越多，能保留的字越多，排序越靠前。沿用正式版的最低增量阈值，跳过连续英文内部的断点。界面显示的概率来自模型，未经个人偏好校准。
+前缀计算复用并行修正的输出，从尾到头汇总每个按键位置所有合法后续路径的概率，包括复制单键、双键汉字和末字半码。按首选的实际消耗位置得到每个前缀的概率，计算时不受展示前三项的限制。回退一个字后概率增加越多，能保留的字越多，排序越靠前。沿用正式版的最低增量阈值，跳过连续英文内部的断点。界面显示的概率来自模型，未经个人偏好校准。
 
 另外训练了一个带 10 个特征和一个偏置的逻辑回归头。固定抽取 LCCC `social.tsv` 的 8,192 个训练窗口，保留文档号参与抽样。冻结并行修正模型，对纯中文预测统计从首字到首错位置的条件正确性，共 48,778 个位置，包含 4,372 个首错。训练信号衡量预测与原文是否一致，无法判断个人选词意愿。混合输出仍走原概率。
 
@@ -55,11 +55,11 @@ GRU 词频模型首选 574，前三 745。把 GRU 前三和小型去噪各轮前
 
 ## 复现
 
-从 [B0](../END_TO_END.md#第一版怎样复测) 和现代中文训练数据开始。在 Mac 运行 `python -m general.key_extra` 与 `python -m general.key_lexicon`，把新增的 `extra-*.npy` 和 `hints.json` 与原先的 `private/key-actions/` 数据一起放到训练机同一路径。来源明细留在本机。Linux 使用现有 PyTorch CUDA 环境。
+从 [B0](../END_TO_END.md#第一版怎样复测) 和现代中文训练数据开始。在 Mac 运行 `python -m general.key_extra` 与 `python -m training.model.key_lexicon`，把新增的 `extra-*.npy` 和 `hints.json` 与原先的 `private/key-actions/` 数据一起放到训练机同一路径。来源明细留在本机。Linux 使用现有 PyTorch CUDA 环境。
 
 ```sh
 python -m general.key_model --run joint --epochs 2 --batch 1024
-python -c 'from general.key_lexicon import cache_english; cache_english()'
+python -c 'from training.model.key_lexicon import cache_english; cache_english()'
 python -m general.key_model --run words --epochs 1 --batch 1024
 python -m general.check_keys --run words
 for size in small medium large; do

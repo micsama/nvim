@@ -23,7 +23,7 @@
 
 ## 扩大文字预训练
 
-用 [LCCC-base 两份训练分片及其校验值](../../general/lccc.py)，按 dialogue 文体记录。沿用现代语料切句，只生成文字序列。分片间和与 modern.tsv 按整行去重，按可见前文加目标的连续子串排除留出文本，另排除中文新词探针。打包后重新解码全部行，用 benchmark.matches 和 lccc.heldout 复查，命中 0 行。这个数字只针对新增部分，旧来源仍用已清除重合项的 joint-dev。
+用 [LCCC-base 两份训练分片及其校验值](../../training/corpus/lccc.py)，按 dialogue 文体记录。沿用现代语料切句，只生成文字序列。分片间和与 modern.tsv 按整行去重，按可见前文加目标的连续子串排除留出文本，另排除中文新词探针。打包后重新解码全部行，用 benchmark.matches 和 lccc.heldout 复查，命中 0 行。这个数字只针对新增部分，旧来源仍用已清除重合项的 joint-dev。
 
 | 训练分片 | 对话 | 新增文本 | 新增目标字符 |
 |---|---:|---:|---:|
@@ -98,14 +98,14 @@
 
 ```sh
 # Mac
-.venv/bin/python -m general.causal_data
-bash profile-joint.sh
+.venv/bin/python -m training.corpus.causal_data
+bash scripts/profile.sh
 # CUDA，依次运行。focus 默认使用原版 more
-bash general/run_lccc.sh
-python -m general.transduce --focus
-python -m general.check_transduce transduce-focus --device cuda
-python -m general.check_transduce transduce-focus --device cuda --split joint-dev
+bash scripts/run_lccc.sh
+python -m training.model.transduce --focus
+python -m training.eval.check_transduce transduce-focus --device cuda
+python -m training.eval.check_transduce transduce-focus --device cuda --split joint-dev
 for beam in 4 8; do
-    python -m general.check_transduce transduce-adapt --device cuda --split joint-dev --beam "$beam"
+    python -m training.eval.check_transduce transduce-adapt --device cuda --split joint-dev --beam "$beam"
 done
 ```

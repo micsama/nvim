@@ -38,7 +38,7 @@
 在已有 switch 权重、hints.json 及两份训练窗口的 Linux CUDA 环境执行前三行。把两个 lex-* 目录的 safetensors 同步到 Mac，保持目录结构。其余命令使用 Mac PyTorch 环境。新增的训练缓存、开发样本及权重留在 private/key-actions 下。
 
 ```sh
-python -m general.key_matches
+python -m training.model.key_matches
 python -m general.key_memory channels
 python -m general.key_memory memory
 python -m general.check_memory prepare

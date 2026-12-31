@@ -1,13 +1,13 @@
 # 让公共词和个人词参与逐字打分
 
-[本轮完整开发集](lccc-joint.md)选用 transduce-phrases-lccc 作为独立试打版。运行 `bash build-cursor.sh --phrase-trial` 生成 `build/小鹤词表试打.app`。切到 ABC 输入，先主动选一个词，再输入包含它的新句子。窗口使用独立的内存词表，不写输入日志，不注册系统输入源。退出后个人词清空。
+[本轮完整开发集](lccc-joint.md)选用 transduce-phrases-lccc 作为独立试打版。运行 `bash scripts/build.sh --phrase-trial` 生成 `build/小鹤词表试打.app`。切到 ABC 输入，先主动选一个词，再输入包含它的新句子。窗口使用独立的内存词表，不写输入日志，不注册系统输入源。退出后个人词清空。
 
 ## 每一步如何决定
 
-1. [检索](../../general/joint_lexicon.py)只读取当前键串。沿用 Jieba 词频至少 10 的双字词并扩至三四字，共 94,207 条原始词条。允许重叠，末字可只打首键。每个码段先取最多 8 个公共词。个人词从本地读取，支持 2–12 字，按已有的衰减强度单独选取。两种来源都检查每个字的读音是否合法。
+1. [检索](../../training/model/joint_lexicon.py)只读取当前键串。沿用 Jieba 词频至少 10 的双字词并扩至三四字，共 94,207 条原始词条。允许重叠，末字可只打首键。每个码段先取最多 8 个公共词。个人词从本地读取，支持 2–12 字，按已有的衰减强度单独选取。两种来源都检查每个字的读音是否合法。
 2. 词的首字可以提前得到整词证据。到续字时，当前路径必须已经输出匹配的词前缀。每步最多 8 条公共证据、2 条个人证据。复制英文和不在词表里的字保留原路径。
-3. [PhraseEvidence](../../general/transduce.py)把按键编码和文字历史投影为 8 维，加上绝对词频、同码相对词频、个人强度、词首词尾、半码、长度、词内位置及原本的字和复制概率，共 18 维。经过 32 维隐层，为每个命中的合法动作预测分数修正。同一动作只取最强的一项。与原始分数一起归一化，再做束搜索。训练与搜索共用该模块，新增 5,769 个参数。
-4. [原生引擎](../../cursor/Transducer.swift)与 [C 打分](../../cursor/Transducer.c)按相同顺序处理。原先的整串个人加分不重复叠加。整串个人词若掉出束，保留候选栏补选。模型内已经使用个人词的版本不再把排序结果写成无个人词的对照。
+3. [PhraseEvidence](../../training/model/transduce.py)把按键编码和文字历史投影为 8 维，加上绝对词频、同码相对词频、个人强度、词首词尾、半码、长度、词内位置及原本的字和复制概率，共 18 维。经过 32 维隐层，为每个命中的合法动作预测分数修正。同一动作只取最强的一项。与原始分数一起归一化，再做束搜索。训练与搜索共用该模块，新增 5,769 个参数。
+4. [原生引擎](../../ime/engine/Transducer.swift)与 [C 打分](../../ime/engine/Transducer.c)按相同顺序处理。原先的整串个人加分不重复叠加。整串个人词若掉出束，保留候选栏补选。模型内已经使用个人词的版本不再把排序结果写成无个人词的对照。
 5. 训练使用原 direct-data 和 switch-data 的 393,503 个窗口，保留原来源及划分。仅在训练阶段用目标片段模拟曾经确认过的词，并混入同码替代词。有 15% 的窗口屏蔽所有中文证据。没有上传个人词、反馈日志或真实输入记录。推理检索不读答案。此模拟不能替代按时间顺序验证真实学习效果。
 
 ## 新词能否迁移到句中
@@ -33,26 +33,26 @@
 
 ```sh
 # Mac
-.venv/bin/python -m general.joint_lexicon
+.venv/bin/python -m training.model.joint_lexicon
 # CUDA
-python -m general.transduce --phrases --lccc
+python -m training.model.transduce --phrases --lccc
 for split in new dev joint-dev; do
-    python -m general.check_transduce transduce-phrases --lccc --device cuda --split "$split"
+    python -m training.eval.check_transduce transduce-phrases --lccc --device cuda --split "$split"
 done
-python -m general.check_transduce transduce-phrases --lccc --device cuda --split joint-dev --no-phrases
+python -m training.eval.check_transduce transduce-phrases --lccc --device cuda --split joint-dev --no-phrases
 # Mac 取回 transduce-phrases-lccc 权重后
-bash build-cursor.sh --phrase-trial
-# 若尚无当前版 CursorCheck，可运行 bash build-cursor.sh --check 编译并自检
+bash scripts/build.sh --phrase-trial
+# 若尚无当前版 CursorCheck，可运行 bash scripts/build.sh --check 编译并自检
 # 每行依次给出词码、词、前文、完整按键
 printf 'nihc\t你好\t\tnihcuijp\n' | build/CursorCheck build/小鹤词表试打.app/Contents/Resources --memory
-python -m general.quant_transducer transduce-phrases-lccc
+python -m training.model.quant_transducer transduce-phrases-lccc
 ```
 
 ## 早期量化精度探针
 
 后续已完成[原生 INT4、完整开发集和量化感知训练](int4.md)。以下保留早期小样本结果。
 
-[精度工具](../../general/quant_transducer.py)将大矩阵按行内连续 64 个参数分组，对称量化，每组一个 FP16 比例。小矩阵、归一化、偏置等保留 FP32。先把量化值还原为浮点数，再由相同原生引擎解码，隔离舍入误差。表中的权重大小按打包值和比例计算，不含词表文件、程序和运行时缓存。
+[精度工具](../../training/model/quant_transducer.py)将大矩阵按行内连续 64 个参数分组，对称量化，每组一个 FP16 比例。小矩阵、归一化、偏置等保留 FP32。先把量化值还原为浮点数，再由相同原生引擎解码，隔离舍入误差。表中的权重大小按打包值和比例计算，不含词表文件、程序和运行时缓存。
 
 | phrases-lccc | 权重估算 MB | 中文 880 首选 / 前三 | 综合 1,040 首选 / 前三 | 首选变化 / 1,920 |
 |---|---:|---:|---:|---:|

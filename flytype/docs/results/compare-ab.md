@@ -39,8 +39,8 @@
 先准备[原乙](span.md)及公开开发和测试文件。Mac 项目环境运行前两条。将 `private/key-actions/direct-data/rows.npz` 同步到已有训练目录，第三条用 Linux PyTorch CUDA 运行。把 `private/key-actions/direct-large/model.safetensors` 同步回 Mac 相同相对路径。其余命令使用 Mac PyTorch 环境和已构建的 CursorCheck。测试集只在权重固定后使用。权重、明细和个人反馈均留在本地。
 
 ```sh
-python -m general.key_direct_data --audit
-python -m general.key_direct_data
+python -m training.corpus.key_direct_data --audit
+python -m training.corpus.key_direct_data
 python -m general.key_direct
 python -m general.check_direct
 python -m general.check_span --mode direct --bench

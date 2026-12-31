@@ -9,7 +9,6 @@ build/
 data/corpus/
 data/confirm/
 private/
-results/replay-*
 
 # 本地截图、运行日志和模型权重
 *.png
@@ -17,13 +16,5 @@ results/replay-*
 *.jpeg
 *.webp
 *.safetensors
-results/*
-!results/*.md
-!results/*.json
 
-checkpoints/*
-!checkpoints/cursor-v2/
-!checkpoints/social-v1/
-checkpoints/*/*
-!checkpoints/cursor-v2/config.json
-!checkpoints/social-v1/config.json
+checkpoints/

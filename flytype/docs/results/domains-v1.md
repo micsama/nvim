@@ -24,14 +24,14 @@
 
 ## 本机复跑
 
-先按[复训说明](../RETRAIN.md)准备 v0.3.0-mlx 公共数据、码表、训练分片和两个基础检查点 `mac-lm`、`probe-lm-6x384-206`。缺六层起点时运行 `python -m general.probe_mlx lm`。以下命令在 flytype 的 Python 虚拟环境中运行。
+先按[复训说明](../RETRAIN.md)准备 v0.3.0-mlx 公共数据、码表、训练分片和两个基础检查点 `mac-lm`、`probe-lm-6x384-206`。缺六层起点时运行 `python -m training.eval.probe_mlx lm`。以下命令在 flytype 的 Python 虚拟环境中运行。
 
 ```sh
-python -m general.course_text
-python -m general.domain_data freeze
-python -m general.domain_data mix
-python -m general.domain_eval
-python -m general.probe_mlx domains
+python -m training.corpus.course_text
+python -m training.corpus.domain_data freeze
+python -m training.corpus.domain_data mix
+python -m training.eval.domain_eval
+python -m training.eval.probe_mlx domains
 ```
 
-首次冻结后直接复用本机 `private/domains-v1/`。新闻和维基文库下载使用公开站点的当前内容，异机重新下载可能导致数量变化。原生候选另用 `python -m general.domain_eval --resources build/FlyCursor.app/Contents/Resources`。
+首次冻结后直接复用本机 `private/domains-v1/`。新闻和维基文库下载使用公开站点的当前内容，异机重新下载可能导致数量变化。原生候选另用 `python -m training.eval.domain_eval --resources build/FlyCursor.app/Contents/Resources`。

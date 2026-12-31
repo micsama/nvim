@@ -8,7 +8,7 @@
 
 ```sh
 for stage in keys switch history lccc joint phrases qat; do
-  .venv/bin/python -u -m general.train_joint_mlx "$stage" || break
+  .venv/bin/python -u -m training.model.train_joint_mlx "$stage" || break
 done
 ```
 
@@ -20,17 +20,17 @@ done
 
 ```sh
 # 仅在重建缓存时运行，使用带 pypinyin、pyarrow、numpy 和 safetensors 的环境
-python -m general.corpus jieba
-python -m general.causal_data --fetch
-python -m general.joint_lexicon
+python -m training.corpus.corpus jieba
+python -m training.corpus.causal_data --fetch
+python -m training.model.joint_lexicon
 ```
 
 `--fetch` 会下载两份固定版本的 LCCC-base 训练分片并校验。生成时还需已有的公开留出材料，即 `data/corpus/lccc/{dev,test}.tsv`、`data/corpus/tatoeba/aligned.tsv`、`data/corpus/tech/{dev,test}.jsonl`、`private/benchmark-v1/{dev,test}.jsonl`、`private/mixed-v1/test.jsonl` 和 `private/key-actions/lex-probe.jsonl`。从另一台机器迁移时可在下文的基础包之外直接复制两个缓存目录，跳过这一步。
 
 ```sh
-bash general/retrain.sh --int4
+bash scripts/retrain.sh --int4
 # 若已有 transduce-phrases-lccc 和对应的 matched-data、joint-lexicon，只重做量化感知训练
-python -m general.qat
+python -m training.model.qat
 ```
 
 第一条命令依次训练文字模型、LCCC 扩展、联合解码、英文提示、中文词表和量化感知版本，最后评估开发集。第二条命令是已有模型时的快捷入口。新权重保存在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`。量化发生在导出阶段，训练检查点仍保存浮点主权重。
@@ -40,12 +40,12 @@ python -m general.qat
 按 [Mac 环境说明](../README.md#准备环境)准备 `.venv`。从训练机按相对路径复制 `private/key-actions/` 下的 `table.json`、`hints.json`、`joint-lexicon/public.tsv` 和上面的 QAT 权重。常规构建所需的词典许可证也应可用。
 
 ```sh
-.venv/bin/python -m general.corpus jieba THUOCL
-bash build-cursor.sh --int4-trial
+.venv/bin/python -m training.corpus.corpus jieba THUOCL
+bash scripts/build.sh --int4-trial
 open "build/小鹤 INT4 试打.app"
 ```
 
-切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](results/int4.md)。
+切到 ABC 输入。试打窗口不更改系统输入法，退出清空个人词。若要构建同一模型的系统版，在已有环境执行 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash scripts/build.sh --check`，再按 [安装说明](../README.md#安装与更新)执行安装器。默认构建仍用原版。详见 [INT4 对比](results/int4.md)。
 
 ## 基础输入与原版复训
 
@@ -64,7 +64,7 @@ open "build/小鹤 INT4 试打.app"
 cut -c67- /path/to/repo/flytype/data/retrain.sha256 | tar -czf ~/flytype-retrain.tar.gz -T -
 # 新机器，flytype/ 下
 tar -xzf ~/flytype-retrain.tar.gz
-bash general/retrain.sh
+bash scripts/retrain.sh
 ```
 
 ## 怎样算「差不多」
@@ -80,4 +80,4 @@ bash general/retrain.sh
 
 ## 装回 Mac
 
-把 `private/key-actions/` 下的 `table.json`、`hints.json` 和 `transduce-adapt/model.safetensors` 拷回 Mac 的相同路径，再运行 `bash build-cursor.sh --check`。
+把 `private/key-actions/` 下的 `table.json`、`hints.json` 和 `transduce-adapt/model.safetensors` 拷回 Mac 的相同路径，再运行 `bash scripts/build.sh --check`。

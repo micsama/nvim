@@ -75,7 +75,7 @@ python -m general.lattice --gated
 
 ### 社区语料与联合解码对照
 
-已有社区快照时从校验开始。重建时需备齐 [下载清单](../../data/downloads.tsv) 中的 bili-lyi、rednote-pairs、tieba-posts、weibo-posts 和 `general.expand.exclusions` 所需的预留集，依次运行 `python -m general.recent` 和 `python -m general.community`。按来源最多取 4 万条，过滤重复、预留键串和字表外样本。部分来源许可未标明，原始数据与实验权重留在本机。
+已有社区快照时从校验开始。重建时需备齐 [下载清单](../../data/downloads.tsv) 中的 bili-lyi、rednote-pairs、tieba-posts、weibo-posts 和 `training.corpus.expand.exclusions` 所需的预留集，依次运行 `python -m general.recent` 和 `python -m general.community`。按来源最多取 4 万条，过滤重复、预留键串和字表外样本。部分来源许可未标明，原始数据与实验权重留在本机。
 
 ```sh
 (cd data/corpus && shasum -a 256 -c ../community.sha256)

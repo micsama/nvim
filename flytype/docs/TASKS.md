@@ -34,11 +34,11 @@
 
 ## 如何复测
 
-先在 `flytype/` 运行 `bash build-cursor.sh --check`。当前构建从本地 safetensors 导出，检查完整码表、分段选词、英文输入、反馈与个人词库。
+先在 `flytype/` 运行 `bash scripts/build.sh --check`。当前构建从本地 safetensors 导出，检查完整码表、分段选词、英文输入、反馈与个人词库。
 
 ```sh
 build/FlyCursor.app/Contents/MacOS/FlyCursor --check
-(cd build && mkdir -p results && ./小鹤前文试打.app/Contents/MacOS/FlyCursor --smoke)
+build/小鹤前文试打.app/Contents/MacOS/FlyCursor --smoke
 ```
 
 第一条检查输入法包、控制器和模型，默认构建输出应包含 `transduce-adapt`；构建当前安装版要加 `FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4`，见 [RETRAIN.md](RETRAIN.md)。第二条在独立窗口模拟按键，将截图写入 `build/results/`。两项都不切换输入源，不写日常选词记录。
@@ -48,7 +48,7 @@ build/FlyCursor.app/Contents/MacOS/FlyCursor --check
 安装后可单独运行以下测试。测试会临时切换 ABC 和小鹤，结束时恢复原输入源。运行期间让测试窗口保持在前台。
 
 ```sh
-xcrun clang -fobjc-arc app/SwitchCheck.m -framework Carbon -framework Cocoa -o build/SwitchCheck
+xcrun clang -fobjc-arc debug/SwitchCheck.m -framework Carbon -framework Cocoa -o build/SwitchCheck
 build/SwitchCheck
 build/SwitchCheck --profile
 ```

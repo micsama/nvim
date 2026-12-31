@@ -1,5 +1,7 @@
 # 小鹤前文 · 训练与评测
 
+> 存档文档。文中的代码路径和命令对应 Git 标签 `flytype/pre-restructure`，相关代码已从主线删除。
+
 [INT4 训练、跨机同步和 macOS 试打](RETRAIN.md) · [量化实测](results/int4.md)
 
 [端到端模型蓝图](END_TO_END.md) · [复用现有模型](../README.md#在另一台-mac-复用当前模型) · [复训](#教材版与半码增强) · [公开回放](#公开回放) · [本机输入回放](#本机输入回放) · [实验结果](results/scale.md) · [4 位量化对照](results/quantization.md)
@@ -8,7 +10,7 @@
 
 ## 训练与解码
 
-0.3.0 使用[联合模型](results/transduce.md)。Mac 构建入口为 `bash build-cursor.sh --check`，会自动运行 `general.export_transducer`，权重和词表见[复用说明](../README.md#在另一台-mac-复用当前模型)。以下旧版编码器、CRF 与独立实验命令用于说明历史结果，不能用旧版模型资源替换当前应用的 joint.bin 和 joint.json。
+0.3.0 使用[联合模型](results/transduce.md)。Mac 构建入口为 `bash scripts/build.sh --check`，会自动运行 `training.model.export_transducer`，权重和词表见[复用说明](../README.md#在另一台-mac-复用当前模型)。以下旧版编码器、CRF 与独立实验命令用于说明历史结果，不能用旧版模型资源替换当前应用的 joint.bin 和 joint.json。
 
 ### 前文与待转换按键
 
@@ -28,7 +30,7 @@
 
 ### 整词和个人加分
 
-对当前还没选定的按键，合并模型生成的候选、公开词句和个人词库。词库可以补进搜索漏掉的整词，引擎会用同一套逐字分和转移分补算原分。分数随候选传到选择和日志环节，见 [Model.swift](../cursor/Model.swift) 和 [PersonalLexicon.swift](../cursor/PersonalLexicon.swift)。
+对当前还没选定的按键，合并模型生成的候选、公开词句和个人词库。词库可以补进搜索漏掉的整词，引擎会用同一套逐字分和转移分补算原分。分数随候选传到选择和日志环节，见 Model.swift 和 [PersonalLexicon.swift](../ime/engine/PersonalLexicon.swift)。
 
 | 字段 | 多字候选的计算方式 |
 |---|---|
@@ -50,7 +52,7 @@ Python 参考排序和导出均用 `--words` 开启。先运行 `python -m gener
 python -m general.common_words
 trial=$(mktemp -d build/common.XXXXXX)
 python general/export.py --cursor --checkpoint private/cursor-modern --lattice private/lattice-half --phrases --words --out "$trial"
-cp cursor/assets/readings.json "$trial/"
+cp ime/assets/readings.json "$trial/"
 python -m general.joint_eval phrases --encoder modern --words --replay > "$trial/reference.tsv"
 ```
 
@@ -79,23 +81,23 @@ python -m general.transfer_data pack private/books.zip --books
 python -m general.transfer_data restore private/books.zip --books
 ```
 
-这份包只含 8 个已处理的训练和评测文件。可跳过下面的原始语料准备以及 `general.balanced`，直接训练。要构建当前版还需[准备词表和许可](#整词统计对照)。包不含权重、词表或个人词库。只有显式加 `--feedback` 才会处理选词和混输日志，压缩包未加密，恢复的日志在 `private/feedback/`。
+这份包只含 8 个已处理的训练和评测文件。可跳过下面的原始语料准备以及 `training.corpus.balanced`，直接训练。要构建当前版还需[准备词表和许可](#整词统计对照)。包不含权重、词表或个人词库。只有显式加 `--feedback` 才会处理选词和混输日志，压缩包未加密，恢复的日志在 `private/feedback/`。
 
 ### 从原始语料准备
 
 没有快照时使用下面的流程。下载来源见[清单](../data/downloads.tsv)。文件摘要不匹配时先核对来源版本。自动注音仍可能错读多音字。
 
 ```sh
-python -m general.corpus
-python -m general.corpus THUOCL jieba crosswoz v2ex wiki dulemon xhs-comments xhs-notes poetry tieba idiom
-python -m general.books
+python -m training.corpus.corpus
+python -m training.corpus.corpus THUOCL jieba crosswoz v2ex wiki dulemon xhs-comments xhs-notes poetry tieba idiom
+python -m training.corpus.books
 python -m general.rednote
-python -m general.expand
-python -m general.expand --books
-python -m general.poetry
+python -m training.corpus.expand
+python -m training.corpus.expand --books
+python -m training.corpus.poetry
 ```
 
-`general.expand --books` 在 `more.tsv` 中用[四本教材](../data/books.tsv)替代旧版 GitHub 标题。去掉代码、重复文本与预留键串，保留 2–24 字片段，每本最多 2 万条。当前训练集收录《Hello 算法》9,957 条、《rCore 操作系统教程》20,000 条、《Go Web 编程》8,456 条、《动手学深度学习》20,000 条，共 58,413 条。后文的扩容实验另行处理长段落和条数上限。
+`training.corpus.expand --books` 在 `more.tsv` 中用[四本教材](../data/books.tsv)替代旧版 GitHub 标题。去掉代码、重复文本与预留键串，保留 2–24 字片段，每本最多 2 万条。当前训练集收录《Hello 算法》9,957 条、《rCore 操作系统教程》20,000 条、《Go Web 编程》8,456 条、《动手学深度学习》20,000 条，共 58,413 条。后文的扩容实验另行处理长段落和条数上限。
 
 ### 训练主模型和联合解码器
 
@@ -104,7 +106,7 @@ python -m general.check_windows
 python -m general.train --experiment wide
 python -m general.train --experiment global-small
 # 恢复教材版快照后已有 balanced.tsv，跳过下一条
-python -m general.balanced
+python -m training.corpus.balanced
 (cd data/corpus && shasum -a 256 -c ../training-books.sha256)
 python -m general.train --experiment balanced
 python -m general.lattice
@@ -118,13 +120,13 @@ python -m general.lattice --adapt half
 
 教材版应用只需 `cursor-balanced`、`lattice-half`、`phrase-prior.tsv` 和许可文件。已有[最小文件集](../README.md#在另一台-mac-复用当前模型)时直接构建，无需重新训练扩容模型。
 
-- **从原始语料开始**，完成上面的主模型训练后运行 `python -m general.scale`，生成 `private/scale-data/phrases.tsv` 等分块。此步骤依赖 `poetry.tsv`、诗文压缩包、词典、`rednote-sample.jsonl` 和 `tech/` 留出集。
+- **从原始语料开始**，完成上面的主模型训练后运行 `python -m training.corpus.scale`，生成 `private/scale-data/phrases.tsv` 等分块。此步骤依赖 `poetry.tsv`、诗文压缩包、词典、`rednote-sample.jsonl` 和 `tech/` 留出集。
 - **从教材快照恢复**，可以另外复制对应的 `private/scale-data/phrases.tsv` 和三份许可文件。用 `python -m general.phrase_counts` 生成词表。若直接复用已生成的 `phrase-prior.tsv`，构建时可跳过提取和计数。
 
 ```sh
 # 已有 phrases.tsv 时生成统计表
 python -m general.phrase_counts
-bash build-cursor.sh --phrases --check
+bash scripts/build.sh --phrases --check
 ```
 
 54,026 条精选记录中，三字及以上的成语、题名、名句和诗文按全码和末字半码分别统计，导出 104,304 个键串。每个收录答案有一次初始计数，再计入日常语料中的出现次数。其他同码写法合并计数，只影响权重。按 `log(1 + 次数)` 归一化，仅导出收录的词句和分值。个人反馈不进入统计表。
@@ -142,14 +144,14 @@ shasum -a 256 -c data/benchmark-v1.sha256
 python -m general.check_benchmark
 base=$(mktemp -d build/benchmark.XXXXXX)
 python general/export.py --cursor --checkpoint private/cursor-modern --lattice private/lattice-half --out "$base"
-cp cursor/assets/readings.json "$base/"
+cp ime/assets/readings.json "$base/"
 python -m general.benchmark_eval "$base"
 python -m general.benchmark_eval "$base" --split local
 ```
 
 验收用 `--split test`。对照词表时给导出命令加 `--phrases`，用独立目录。用 `--baseline "$base"` 同时统计救回和改错的首选。两次回放用同一份原生程序，可用 `--checker 路径` 指定。每条样本含 `group`、`left`、`keys` 和可接受的 `targets`。前三与首选均以整段匹配为准。
 
-新机器首次生成公开快照时，准备[教材版](#从原始语料准备)、[现代中文增量](#现代中文增量)和 `private/cursor-modern/config.json`，保留 LCCC 的验证与测试分片、DuLeMon 原包和 MDN 压缩包。运行 `python -m general.benchmark` 后按上面校验。只在本机从[已复核快照](#固定日常输入与主动选词)提取第四组，用 `python -m general.benchmark --local benchmark-v1`。两条生成命令都保留已存在的文件。新训练数据也要按可见前文和答案查重，`general.benchmark.matches` 可直接传入新增的文本迭代器。
+新机器首次生成公开快照时，准备[教材版](#从原始语料准备)、[现代中文增量](#现代中文增量)和 `private/cursor-modern/config.json`，保留 LCCC 的验证与测试分片、DuLeMon 原包和 MDN 压缩包。运行 `python -m training.corpus.benchmark` 后按上面校验。只在本机从[已复核快照](#固定日常输入与主动选词)提取第四组，用 `python -m training.corpus.benchmark --local benchmark-v1`。两条生成命令都保留已存在的文件。新训练数据也要按可见前文和答案查重，`training.corpus.benchmark.matches` 可直接传入新增的文本迭代器。
 
 ## 公开回放
 
@@ -182,7 +184,7 @@ resources=build/FlyCursor.app/Contents/Resources
 half=$(mktemp -d build/half.XXXXXX)
 encoder=$(python -c 'import json,sys; print(json.load(open(sys.argv[1])).get("encoder", "cursor-balanced"))' "$resources/syllables.json")
 python general/export.py --cursor --checkpoint "private/$encoder" --lattice private/lattice-half --out "$half"
-cp cursor/assets/readings.json "$half/"
+cp ime/assets/readings.json "$half/"
 python -m general.check_phrases "$half" "$resources"
 ```
 
@@ -192,7 +194,7 @@ python -m general.check_phrases "$half" "$resources"
 
 ```sh
 python -m general.feedback
-python -m general.typing_test --resources build/FlyCursor.app/Contents/Resources
+python -m training.corpus.typing_test --resources build/FlyCursor.app/Contents/Resources
 ```
 
 第一条只读统计。第二条按事件 ID 整理本机 `ime.jsonl`，在 `private/typing-test/` 生成明文回放文件。省略 `--resources` 只整理记录。回放不写输入法日志。第二条可用 `FLY_FEEDBACK=private/feedback` 指向单独恢复的日志目录。
@@ -221,9 +223,9 @@ python -m general.typing_test --resources build/FlyCursor.app/Contents/Resources
 ```sh
 base=build/baseline-v2
 python general/export.py --cursor --out "$base"
-cp cursor/assets/readings.json "$base/"
+cp ime/assets/readings.json "$base/"
 resources=build/FlyCursor.app/Contents/Resources
-python -m general.typing_test --resources "$resources" --baseline "$base"
+python -m training.corpus.typing_test --resources "$resources" --baseline "$base"
 ```
 
 ### 固定日常输入与主动选词
@@ -231,8 +233,8 @@ python -m general.typing_test --resources "$resources" --baseline "$base"
 训练不读取选词日志。先设置上文的 `since.txt`，选一个已经结束的时间段，在本机冻结验证集。以下日期和快照名可替换。再次使用同名快照时省略 `--freeze`，不会覆盖已复核的记录。
 
 ```sh
-python -m general.validation daily --freeze 2026-12-30T15:08:25+08:00
-python -m general.validation daily --resources build/FlyCursor.app/Contents/Resources
+python -m training.corpus.validation daily --freeze 2026-12-30T15:08:25+08:00
+python -m training.corpus.validation daily --resources build/FlyCursor.app/Contents/Resources
 ```
 
 在 `private/typing-test/validation-daily.jsonl` 里复核带 `target` 的记录，按整次组字的意图改 `kind`。通用表达用 `common`，技术表达用 `technical`，单字用 `single`。人名和个人偏好用 `personal`，拿不准就保留 `pending`。后两组不计入模型成绩。分段选词时要看后半段有没有误上屏。新出现的词不根据是否命中模型自动分类。
@@ -265,7 +267,7 @@ python -m general.average pairs
 
 ```sh
 python -m general.check_modern
-python -m general.modern
+python -m training.corpus.modern
 (cd data/corpus && shasum -a 256 -c ../training-books.sha256 ../training-modern.sha256)
 python -m general.train --experiment modern
 ```
@@ -275,8 +277,8 @@ python -m general.train --experiment modern
 ```sh
 trial=$(mktemp -d build/modern.XXXXXX)
 python general/export.py --cursor --checkpoint private/cursor-modern --lattice private/lattice-half --phrases --out "$trial"
-cp cursor/assets/readings.json "$trial/"
-python -m general.validation daily --resources "$trial" --baseline build/FlyCursor.app/Contents/Resources
+cp ime/assets/readings.json "$trial/"
+python -m training.corpus.validation daily --resources "$trial" --baseline build/FlyCursor.app/Contents/Resources
 python -m general.scale_eval "$trial" --local
 ```
 
@@ -303,8 +305,8 @@ python -m general.scale_eval "$trial" --local
 [开发集对照结果](results/benchmark-v1.md#对话扩充与模型容量)。先准备现代中文语料、固定评测集 v1、`cursor-modern-mean-pairs` 和 `lattice-half`。旧的 `train.part` 仍用于复现原始快照。下面的命令下载同一版本的两个完整训练分片，分片 1 会排除分片 0 已接受的文本。
 
 ```sh
-python -m general.lccc 0
-python -m general.lccc 1
+python -m training.corpus.lccc 0
+python -m training.corpus.lccc 1
 shasum -a 256 -c data/lccc-full.sha256
 python -m general.check_fit
 ```
@@ -365,11 +367,11 @@ python -m general.check_prefix "$res"
 
 ## 中英混打离线评测
 
-[评测集和结果](results/mixed-v1.md)。准备固定评测集 v1 后，首次运行 `python -m general.mixed_benchmark` 生成公开快照，已有快照不要重复生成。分段模型只看按键，无需汉字前文。先排除所有评测输入，再生成训练标签。
+[评测集和结果](results/mixed-v1.md)。准备固定评测集 v1 后，首次运行 `python -m training.corpus.mixed_benchmark` 生成公开快照，已有快照不要重复生成。分段模型只看按键，无需汉字前文。先排除所有评测输入，再生成训练标签。
 
 ```sh
 shasum -a 256 -c data/mixed-v1.sha256
-python -m general.mixed
+python -m training.corpus.mixed
 python -m general.check_mixed
 python -m general.script_model --architecture attention
 python -m general.script_model --architecture technical
@@ -385,8 +387,8 @@ python -m general.decode_mixed --architecture technical --split dev
 
 ```sh
 python -m general.lattice --adapt prefix
-python -m general.scale
-python -m general.scale --books
+python -m training.corpus.scale
+python -m training.corpus.scale --books
 (cd private/scale-data && shasum -a 256 -c ../../data/training-scale.sha256)
 python -m general.train --experiment scale
 python -m general.train --experiment library
@@ -397,7 +399,7 @@ python -m general.train --experiment library-control
 - `scale` 第一阶段遍历 4,185,862 行，保留整句，20% 去掉末键。第二阶段遍历主训练集和精选词句，每轮重新取窗。25% 保留整句，55% 偏向 2–4 字，20% 在所有可用长度中选择。句中开始时一半机会携带最多八字前文，40% 省略末键。每条精选词句另保留全码和半码整句各一条。
 - `library` 在扩容后追加三轮训练。每轮使用 69,252 条教材片段、77,789 条 Tatoeba 例句和 54,026 条精选词句的全码与半码配对。`library-control` 直接从 `cursor-balanced` 开始相同补练，用于分离前期扩容的影响。
 
-在 `bash build-cursor.sh --phrases --check` 中替换模型参数即可构建对照。每次构建共用同一应用路径，回放后重新选择要安装的模型。
+在 `bash scripts/build.sh --phrases --check` 中替换模型参数即可构建对照。每次构建共用同一应用路径，回放后重新选择要安装的模型。
 
 | 构建参数 | 主模型 | 解码器与词表 |
 |---|---|---|

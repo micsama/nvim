@@ -1,61 +1,35 @@
 # 待清理清单
 
-2026-12-31 记录，尚未删除任何东西。安装状态见[版本简史](VERSIONS.md)。
+2026-12-31 已完成目录重组：删掉甲、混输对照、KeyLab 和 84 个旧实验模块，代码分成 `ime/`、`training/`、`debug/`、`scripts/`。重组前的完整状态在 Git 标签 `flytype/pre-restructure`。下面只列还没做的事。
 
-**开始条件**：`switch → lccc → joint → phrases → qat` 五个阶段全部跑完。每个阶段都会重新加载 `general/`，中途改动可能让后面的阶段出错。
+以下路径后续验证要读，**不改位置**：`private/domains-v1/`、`private/key-actions/`、`private/benchmark-v1/`。
 
-```bash
-pgrep -fl 'train_joint_mlx|continue-joint'   # 没有输出，且五个阶段的权重都已生成，才能动手
-```
+## 一、本机文件，删前要确认（不在 git 里，删了找不回）
 
-## 不能删
+- [ ] `build/local-shell/`：甲 0.2.13 的源码快照和构建脚本。乙已正式替换甲，确认不再退回后可删。
+- [ ] 甲的权重：`private/cursor-modern-mean-pairs`、`private/lattice-half`。
+- [ ] `build/.cursor.isNzK5`（0.2.12 时期的最后一份旧 app 备份）、`build/.cursor.eTwN0M`（12-31 一次中断构建留下的暂存，32 MB）。`scripts/build.sh` 现在失败时会自动清理暂存目录，以后不会再堆。
+- [ ] `build/` 里的界面调试残留，约 1.5 MB：`PanelProbe.app` `PanelProbe.swift` `PanelStatus` `PanelStatus.swift` `review.sHr8Dm` `rows.5fd590`。
+- [ ] `private/` 根下未入库的脚本：`context_trial.py`、`probe_overlap.py` 依赖已删除的甲模块，跑不了了；`results_ime.py`、`typed_delta.py`、`window_coverage.py` 还能用，要长期用就挪进 `training/eval/` 入库。日志可以收进 `private/logs/`。
+- [ ] `build/` 下隔壁留的临时脚本（`compare-local.py`、`continue-joint.py`、`verify-mlx.py` 等）已改成新模块路径，有价值的挪进 `training/` 或 `debug/`，其余删掉。
 
-- `build/local-shell/`：甲 0.2.13 双拼过渡版 的源码、构建脚本和资源。不在 git 里，内容与最近 8 个提交都不完全一致。
-- `cursor/Model.swift`、`cursor/Decode.{c,h}`、`cursor/Parallel.h`：甲的引擎。
-- `private/cursor-modern-mean-pairs`、`private/lattice-half`：甲的权重来源。
-- `private/key-actions/`、`build/continue-joint.py`、`build/local-replay.py`、`build/verify-mlx.py`：乙的训练数据和当天脚本。
-- 对比实验：混输对照（`build-mixed.sh`、`Script.swift`、`#if MIXED`）、KeyLab、各版模型权重和评测脚本。
+## 二、代码简化（不是删除）
 
-## 一、训练完就能删
-
-- [ ] 10 个早期试探脚本，约 650 行。没有外部引用，git 里可找回。
-
-  `general/` 下的 `bench_qwen` `chat_probe` `chat_terms` `count_terms` `judge` `objective` `phrase_probe` `pinyin_probe` `probe` `recall`
-
-  其中 `recall`、`objective`、`bench_qwen`、`phrase_probe`、`pinyin_probe` 依赖的本机文件已经不在。`score.py` 仍被其他脚本使用，要留。
-- [ ] 11 份旧构建备份，约 800 MB。都是 0.2.11 / 0.2.12 的旧 app，模型权重另有副本，旧 app 本身删后无法找回。
-
-  `build/.cursor.` 加后缀 `1OgB8F` `LWqjBz` `a6seTL` `ZU3bJn` `pKINUn` `ytPuwk` `1vd2hW` `Ph6hkS` `FD9Fbk` `bplEuB` `ujRfNc`
-
-  保留最新的 `build/.cursor.isNzK5`。
-
-## 二、删前要再确认
-
-- [ ] `build/` 里的界面调试残留，约 1.5 MB：`PanelProbe.app` `PanelProbe.swift` `PanelStatus` `PanelStatus.swift` `review.sHr8Dm` `rows.5fd590`。还没看过内容。
-- [ ] `checkpoints/{base,small,tiny,tiny-raw,char-lm,context-v1}`，约 188 MB。最早一代模型，在脚本和文档里没搜到路径引用。不在 git 里，先确认不再用于对比。
-
-## 三、乙正式替换甲之后再定
-
-- [ ] 甲的引擎，以及只为它保留的 C 函数：`cursor_logits` `script_logits` `global_context` `parallel()`。`keep_warm` 和 `dense/attention/normalize` 仍要留。
-- [ ] 混输对照。`build-mixed.sh` 需要的 `private/cursor-balanced-large` 已不存在，按现状构建不了。
-- [ ] KeyLab：`app/KeyLab.swift`、`build-keylab.sh`、`general/key_trial.py`。
-- [ ] `build/local-shell/` 和甲的权重。确认不需要退回甲再删。
-
-## 四、代码简化（不是删除）
-
-- [ ] `build-cursor.sh`：备份旧 app 的逻辑写了三遍，源文件列表和版本号各两遍。旧备份只增不减，应只留最近一份。
-- [ ] `app/Panel.swift`：末尾约 75 行自检代码编进了正式输入法，挪到自检里。
-- [ ] `app/Composition.swift`：`ConversionEngine` 只有一个实现。`weakest`、`continuation` 恒为 nil，Python 也不读。
-- [ ] `cursor/PersonalLexicon.swift`：重复的 `enabled && !failed` 收成一个属性。
-- [ ] `app/Trial.swift`：上屏和候选窗逻辑与 `Controller` 重复，窗口标题和位置各设了两次。
-- [ ] `cursor/Transducer.c`：只有 `Transducer.swift` 调用，精简逐项范围检查。
-- [ ] `general/joint_quant.py`：导出只用 `packed()`，把 `compare()` 拆出去。`qat` 阶段结束前不要动。
+- [ ] `ime/app/Panel.swift`：末尾约 75 行自检代码编进了正式输入法，挪到 `debug/`。
+- [ ] `ime/engine/Composition.swift`：`ConversionEngine` 只有一个实现。`weakest`、`continuation` 恒为 nil，Python 也不读。
+- [ ] `ime/engine/PersonalLexicon.swift`：重复的 `enabled && !failed` 收成一个属性。
+- [ ] `debug/Trial.swift`：上屏和候选窗逻辑与 `Controller` 重复，窗口标题和位置各设了两次。
+- [ ] `ime/engine/Transducer.c`：只有 `Transducer.swift` 调用，精简逐项范围检查。
+- [ ] `training/model/joint_quant.py`：导出只用 `packed()`，把 `compare()` 拆出去。
+- [ ] `training/model/transduce.py` 的 `encode` 里仍加着去噪实验留下的 `visible`、`noise` 输入，带权重，要等下次重训时一起去掉。
+- [ ] 保留模块里还有甲时期的函数没清干净（比如 `training/corpus/expand.py`、`benchmark.py` 里只给旧评测用的部分）。下次改到时顺手删，以 ruff 和 `scripts/build.sh --check` 为准。
+- [ ] `scripts/check-model.sh` 写死了 `transduce-adapt`（CUDA 版权重名），本机没有这份权重。改成读参数或默认用已装模型。
 
 看着多余但有用，别动：`IMKCandidates` 回退、密码框检查、慢应用退避、`RecentCommits`、`keep_warm`。
 
-## 五、文档
+## 三、文档
 
-- [x] `README.md`、`TASKS.md` 已注明当前安装甲 0.2.13；乙正式替换后删掉这条说明。
-- [ ] `TASKS.md` 里 0.2.11 / 0.2.12 的验收记录已过时。
+- [ ] `TASKS.md` 里 0.2.11 / 0.2.12 的验收记录已过时，挪进 `VERSIONS.md` 或 `results/acceptance-0.2.md`。
+- [ ] 存档文档（`TRAINING.md`、`PLAN.md`、早期 `results/`）里的旧路径没有逐条改，开头已注明以 `flytype/pre-restructure` 为准。
 
-清完后跑一遍构建和 `--check`，再删掉这份清单。
+清完后跑一遍 `bash scripts/build.sh --check`，再删掉这份清单。

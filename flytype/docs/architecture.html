@@ -72,7 +72,7 @@
 
 <h1>小鹤前文 · 乙方案模型架构</h1>
 <p class="sub">按键编码器 + 因果文字模型 + 门控浅融合（Transducer 式联合网络），约 2,505 万参数<br>
-依据 <code>general/transduce.py</code>、<code>causal.py</code>、<code>key_denoise.py</code>、<code>cursor/Transducer.swift</code>（2026-12-31）</p>
+依据 <code>training/model/transduce.py</code>、<code>causal.py</code>、<code>key_denoise.py</code>、<code>ime/engine/Transducer.swift</code>（2026-12-31）</p>
 
 <h2>一句话</h2>
 <p>每一步只做一件事：在「当前按键位置」上，从 <b>复制这个字母</b>（前进 1 键）和 <b>这对按键合法的汉字</b>（前进 2 键）之间选一个动作。

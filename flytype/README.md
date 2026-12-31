@@ -2,9 +2,9 @@
 
 macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在本机运行。当前使用 **乙 · 中英联合模型**（`transduce-phrases-lccc-qat`，INT4），支持整句连打、末字只打首键、选定前半句后继续转换。
 
-> 2026-12-31 在 M4 Pro 上完成[本机复训与安装](docs/results/mac-mlx.md)。下方命令明确选择 INT4 权重，省略环境变量时脚本仍构建联合基础版 `transduce-adapt`。
+> 2026-12-31 在 M4 Pro 上完成[本机复训与安装](docs/results/mac-mlx.md)。构建脚本默认导出这一版权重，换模型用 `FLYTYPE_MODEL` 和 `FLYTYPE_BITS`。
 
-[版本简史](docs/VERSIONS.md) · [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [训练与评测](docs/TRAINING.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
+[版本简史](docs/VERSIONS.md) · [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [复训](docs/RETRAIN.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
 
 ## 目录与入口
 
@@ -12,12 +12,15 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 
 | 目录 | 内容 |
 |---|---|
-| [app/](app) | macOS 输入法、候选窗、试打窗口和安装器 |
-| [cursor/](cursor) | 原生解码、个人词库、日志和自检。训练和输入法共用[双拼码表](cursor/assets/readings.json)，只收 macOS 自带字体能显示的字，模型不认识的字按码表顺序列出，GB2312 字在前 |
-| [general/](docs/TRAINING.md) | [复训](docs/TRAINING.md#教材版与半码增强)、[回放](docs/TRAINING.md#本机输入回放)和[错例工具](docs/BADCASE.md) |
-| [data/](data) 和 [checkpoints/](checkpoints) | 语料来源、校验清单和两套基线配置。大语料留在本机 `data/corpus/` |
-| `private/` | 本机模型、词表和 `private/typing-test/` 下的错例笔记 |
-| `build/` 和 [results/](docs/results/scale.md) | 构建、截图和复测日志写入 `build/`，`results/` 仅跟踪评测报告和必要统计 |
+| [ime/](ime) | 输入法本体。`engine/` 是原生解码、个人词库和日志，`app/` 是候选窗、设置和安装器，`assets/` 是[双拼码表](ime/assets/readings.json)和随包许可 |
+| [training/](training) | Python 训练包。`corpus/` 下载和处理语料、生成评测集，`model/` 是联合模型、训练、量化和导出，`eval/` 是回放、评测和[错例工具](docs/BADCASE.md) |
+| [debug/](debug) | 自检 `Check.swift`、逐键计时 `Profile.swift`、操作次数回放 `Effort.swift`、系统输入源测速 `SwitchCheck.m`、试打窗口 |
+| [scripts/](scripts) | 构建 `build.sh`、复训 `retrain.sh`、原生与 PyTorch 对照 `check-model.sh`、计时 `profile.sh`、语料箱 |
+| [data/](data) | 语料来源、校验清单和许可署名。大语料留在本机 `data/corpus/` |
+| [docs/](docs/README.md) | 版本、方向、实验报告 |
+| `private/`、`checkpoints/`、`build/` | 本机模型、词表、评测快照和构建产物，不入库 |
+
+训练模块从 `flytype/` 运行，例如 `python -m training.model.train_joint_mlx`。2026-12-31 重组目录时删掉了甲和早期实验的代码，需要时看 Git 标签 `flytype/pre-restructure`。
 
 ## 安装与更新
 
@@ -28,7 +31,7 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 先[准备环境](#准备环境)和[本地模型与词表](#在另一台-mac-复用当前模型)。构建通过后才会执行安装。
 
 ```sh
-FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --check && bash build/安装小鹤.command
+bash scripts/build.sh --check && bash build/安装小鹤.command
 ```
 
 - **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.3.0 · 乙 · 中英联合模型」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
@@ -37,7 +40,7 @@ FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --c
 
 ### 独立试打
 
-**INT4 试打版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash build-cursor.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
+**INT4 试打版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash scripts/build.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
 
 常规构建还生成 `build/小鹤前文试打.app`，使用相同的原生引擎和模型资源。使用 ABC 输入源时打开这个窗口即可试打。
 
@@ -68,7 +71,7 @@ FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --c
 
 未组字时 Tab 交给当前应用。中英文切换由 macOS 的 [Caps Lock 设置](https://support.apple.com/zh-cn/guide/chinese-input-method/cim119a8d473/mac)控制。
 
-安装兼容的 Nerd Font 后，完整输入 `git`、`nvim` 等名称可按 2 选图标。支持的名称见 [Symbols.swift](app/Symbols.swift)，目标编辑器也需要兼容字体。
+安装兼容的 Nerd Font 后，完整输入 `git`、`nvim` 等名称可按 2 选图标。支持的名称见 [Symbols.swift](ime/engine/Symbols.swift)，目标编辑器也需要兼容字体。
 
 ## 个人词库与日志
 
@@ -84,7 +87,7 @@ FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --c
 - **英文词**　用回车上屏的字母会记进同一个词库，下次剩余按键与它完全相同时成为候选，不分大小写匹配，按记住的写法上屏。模型首选英文时使用记住的写法，中文排第一时英文放在第二位。切换窗口或输入源时自动上屏的字母不学。
 - 直接空格或标点接受首选不加分。只主动选了前缀、后半段直接空格时，只学前缀。分开上屏的文字不会自动拼成词。
 - 上屏后两秒内紧接着退格可撤销本次学习，也可在菜单里点「忘记最近学习的……」。个人词库只保存按键、文字、权重和更新时间。
-- 独立试打和离线回放不读取系统个人词库。试打和混输对照分别写入 `Feedback/trial.jsonl` 和 `Feedback/comparison.jsonl`，各有记录开关。
+- 独立试打和离线回放不读取系统个人词库。试打写入 `Feedback/trial.jsonl`，有单独的记录开关。
 - 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志，回车提交的字母只进个人词库。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](docs/TRAINING.md#本机输入回放)。
 
 ## 输入源排查
@@ -95,7 +98,7 @@ FLYTYPE_MODEL=transduce-phrases-lccc-qat FLYTYPE_BITS=4 bash build-cursor.sh --c
 
 ## 模型与训练
 
-本机权重使用 Apple Silicon 和 MLX 训练。跨机版本使用 Linux / WSL 和 PyTorch CUDA，详见[两套训练流程](docs/RETRAIN.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。旧版 MLX 训练与离线对照见[训练与评测](docs/TRAINING.md)。
+本机权重使用 Apple Silicon 和 MLX 训练。跨机版本使用 Linux / WSL 和 PyTorch CUDA，详见[两套训练流程](docs/RETRAIN.md)。Mac 构建用 NumPy 和 safetensors 导出权重，输入法用 Swift、C 和 Accelerate 直接运行，不依赖 Python 服务。甲时期的训练与离线对照已存档，见[训练与评测](docs/TRAINING.md)。
 
 ### 准备环境
 
@@ -131,18 +134,18 @@ python -m pip install -r requirements.txt
 | [旧版快照](data/training.sha256) | 用于早期混输与[社区实验](docs/results/community.md)。其中 `more.tsv` 和 `balanced.tsv` 与教材版不同 |
 | `private/typing-test/` | 本机输入观测、人工标注和回放。默认空格上屏不作正确答案 |
 
-LCCC 使用[微博对话语料](https://github.com/thu-coai/CDial-GPT)的固定分片，见[划分与摘要](results/social-data.json)。[Tatoeba 普通话例句](https://tatoeba.org/zh-cn/downloads)转简体后切句、转码，见[作者与署名](general/contributors.txt)（CC BY 2.0 FR）。MDN 中文 JavaScript 文档按路径划分，保留[来源与许可](data/sources.tsv)。原始语料、个人日志、训练副本与本地实验权重均不提交。
+LCCC 使用[微博对话语料](https://github.com/thu-coai/CDial-GPT)的固定分片，见[划分与摘要](data/social-data.json)。[Tatoeba 普通话例句](https://tatoeba.org/zh-cn/downloads)转简体后切句、转码，见[作者与署名](data/contributors.txt)（CC BY 2.0 FR）。MDN 中文 JavaScript 文档按路径划分，保留[来源与许可](data/sources.tsv)。原始语料、个人日志、训练副本与本地实验权重均不提交。
 
 ## 可选的个人语料箱
 
 已有输入法构建产物、`data/corpus/tatoeba/aligned.tsv` 和 `data/corpus/lccc/social.tsv` 时可运行以下命令。应用图标取自输入法，两个语料文件用于排除留出键串。
 
 ```sh
-bash general/build-inbox.sh
-python -m general.check_inbox
-open 小鹤语料箱.app
+bash scripts/build-inbox.sh
+python -m training.corpus.check_inbox
+open build/小鹤语料箱.app
 ```
 
-粘贴后按 ⌘ Return，或将 UTF-8 的 TXT、Markdown 文件放进 `private/投放/`。窗口打开时会自动整理，也可以运行 `python -m general.inbox`。原文留在本机，切句、注音、转双拼和去重后的副本写入 `private/examples.jsonl`。
+粘贴后按 ⌘ Return，或将 UTF-8 的 TXT、Markdown 文件放进 `private/投放/`。窗口打开时会自动整理，也可以运行 `python -m training.corpus.inbox`。原文留在本机，切句、注音、转双拼和去重后的副本写入 `private/examples.jsonl`。
 
-语料箱只处理主动投放的材料。`python -m general.train --personal` 用其中的纯中文片段和基础训练数据生成单独的 `private/personal-v1`，不会替换系统输入法。本机日常选词学习由[个人词库](#个人词库与日志)负责。
+语料箱只处理主动投放的材料，不会替换系统输入法。本机日常选词学习由[个人词库](#个人词库与日志)负责。

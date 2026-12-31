@@ -2,6 +2,8 @@
 
 [安装与使用](../README.md)。本机已安装 0.3.0 MLX 联合版，Git 标签 `flytype/v0.3.0-mlx`。
 
+> 2026-12-31 重组目录：代码分成 `ime/`、`training/`、`debug/`、`scripts/`，甲和早期实验的代码已删除。存档文档和早期报告里的 `general/`、`cursor/`、`app/` 路径及命令，以 Git 标签 `flytype/pre-restructure` 为准。
+
 ## 现状
 - [版本简史](VERSIONS.md)：每个版本的关键改动、结论和对应提交。讨论时用版本名。
 - [模型架构图](architecture.html)：一张图看懂现在的模型，含逐步示例、束搜索和规模。
@@ -23,16 +25,12 @@
 - [乙方案如何读词表](LEXICON.md)
 - [跨机复训与 INT4 试打](RETRAIN.md)
 
-## 训练与评测
-- [训练与评测](TRAINING.md)：主要记录甲（编码器 + CRF）的训练，也包含本机输入回放、固定评测集和中英混打评测的命令
-
 ## 存档
+- [训练与评测](TRAINING.md)：甲（编码器 + CRF）的训练，以及当时的本机输入回放、固定评测集和中英混打评测命令
 - [改进方案](PLAN.md)：甲 0.2.12 时期的候选展示、长句、词库方案
 - [甲 0.2.11～0.2.12 的验收记录](results/acceptance-0.2.md)
 
 ## 实验报告（`results/`）
-
-结果数据（json、log）仍在仓库的 `results/` 下，这里只放报告。
 
 **乙 · 联合模型**
 - [domains-v1 分领域续训与容量对照](results/domains-v1.md)

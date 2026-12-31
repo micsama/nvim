@@ -72,7 +72,7 @@
 
 分组统计 2,548 条回退。词段全码 / 半码 327 / 501，技术 444 / 400，长句 485 / 391。其中 1,496 条答案退到完整候选第二，406 条退到第三，646 条未进前三。34 条新首选含拉丁字母，5 条的完整参考答案在甲的成语诗文表。按整段精确命中统计会漏掉句中包含的短语。加宽搜索能找回答案也不保证能把答案排第一。
 
-按词段、技术、长句分全码和半码，各取 200 条。按「前文、制表符、按键」的 SHA-256 排序选取。用 [Effort.swift](../../cursor/Effort.swift) 在两个引擎上分别编译，逐键输入后在首个有正确候选的行选最长匹配，Tab 每移一行计一次，数字或空格选词计一次。目标可为任一合格参考答案。所有 1,200 条都能完成。这模拟一种键盘选择策略，不等同于实际打字时间。
+按词段、技术、长句分全码和半码，各取 200 条。按「前文、制表符、按键」的 SHA-256 排序选取。用 [Effort.swift](../../debug/Effort.swift) 在两个引擎上分别编译，逐键输入后在首个有正确候选的行选最长匹配，Tab 每移一行计一次，数字或空格选词计一次。目标可为任一合格参考答案。所有 1,200 条都能完成。这模拟一种键盘选择策略，不等同于实际打字时间。
 
 | 指标 | 甲 | 乙 |
 |---|---:|---:|
@@ -100,7 +100,7 @@
 
 ## 模型容量和语料配比
 
-用 [probe_mlx.py](../../general/probe_mlx.py) 在纯文字模型上比较。给定正确的左侧文字和当前完整音节，从合法同音字中取分数最高的字。只评 joint-dev 全码行，避免同一句重复，长句 121,372 个合法目标、技术 74,437 个、词段 42,913 个。长句另有 7 个目标不在相应读音表中。这里测逐字选择，不能当作整句首选率。
+用 [probe_mlx.py](../../training/eval/probe_mlx.py) 在纯文字模型上比较。给定正确的左侧文字和当前完整音节，从合法同音字中取分数最高的字。只评 joint-dev 全码行，避免同一句重复，长句 121,372 个合法目标、技术 74,437 个、词段 42,913 个。长句另有 7 个目标不在相应读音表中。这里测逐字选择，不能当作整句首选率。
 
 | 基础语料训练两轮 | 长句 | 技术 | 词段 |
 |---|---:|---:|---:|
@@ -138,16 +138,16 @@
 在基础训练的中间权重仍在本机时，可串行运行以下探针。
 
 ```sh
-.venv/bin/python -m general.probe_mlx reference
-.venv/bin/python -m general.probe_mlx lm
-.venv/bin/python -m general.probe_mlx lm --seed 207
-.venv/bin/python -m general.probe_mlx lm --layers 4 --width 256 --seed 207
+.venv/bin/python -m training.eval.probe_mlx reference
+.venv/bin/python -m training.eval.probe_mlx lm
+.venv/bin/python -m training.eval.probe_mlx lm --seed 207
+.venv/bin/python -m training.eval.probe_mlx lm --layers 4 --width 256 --seed 207
 for probe in mix dialogue; do
-  .venv/bin/python -m general.probe_mlx "$probe" --layers 4 --width 256
-  .venv/bin/python -m general.probe_mlx "$probe"
+  .venv/bin/python -m training.eval.probe_mlx "$probe" --layers 4 --width 256
+  .venv/bin/python -m training.eval.probe_mlx "$probe"
 done
-.venv/bin/python -m general.probe_mlx supervised
-.venv/bin/python -m general.probe_mlx distill
+.venv/bin/python -m training.eval.probe_mlx supervised
+.venv/bin/python -m training.eval.probe_mlx distill
 ```
 
 ## 冻结测试集复核

@@ -1,6 +1,6 @@
 # 小鹤前文 · 乙方案联合模型的架构评估
 
-2026-12-31，以下保留切换前的评估，依据 [transduce.py](../general/transduce.py)、[causal.py](../general/causal.py)、[key_denoise.py](../general/key_denoise.py)、[check_transduce.py](../general/check_transduce.py) 的实际代码。0.3.0 已切换至 `transduce-adapt`，见[联合生成报告](results/transduce.md)。下文 39/55 属于旧版 rank，16.29 ms 属于 PyTorch 回放。当前版本的原生计时、束宽对照与后续实验见[主线进展](results/lccc-joint.md)。
+2026-12-31，以下保留切换前的评估，依据 [transduce.py](../training/model/transduce.py)、[causal.py](../training/model/causal.py)、key_denoise.py、[check_transduce.py](../training/eval/check_transduce.py) 的实际代码。0.3.0 已切换至 `transduce-adapt`，见[联合生成报告](results/transduce.md)。下文 39/55 属于旧版 rank，16.29 ms 属于 PyTorch 回放。当前版本的原生计时、束宽对照与后续实验见[主线进展](results/lccc-joint.md)。
 
 [架构图（HTML）](architecture.html) · [端到端蓝图](END_TO_END.md) · [改进方案](PLAN.md) · [下一步架构方向](REDESIGN.md)
 
@@ -81,7 +81,7 @@
 
 ## 上线前要核实
 
-乙的训练窗口在 `key_direct_data.held_keys()` 中只排除与评测**按键完全相同**的样本。v1 的规则是按「可见前文 + 答案」查连续子串，更严格。`causal` 预训练语料和 `extra.tsv` 也未见按 v1 规则查重。不代表已泄漏，但技术半码涨幅最大（+904），应先用 `general.benchmark.matches` 复查全部训练文本，再只跑一次 test 集。
+乙的训练窗口在 `key_direct_data.held_keys()` 中只排除与评测**按键完全相同**的样本。v1 的规则是按「可见前文 + 答案」查连续子串，更严格。`causal` 预训练语料和 `extra.tsv` 也未见按 v1 规则查重。不代表已泄漏，但技术半码涨幅最大（+904），应先用 `training.corpus.benchmark.matches` 复查全部训练文本，再只跑一次 test 集。
 
 ## 建议顺序
 

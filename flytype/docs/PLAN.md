@@ -1,5 +1,7 @@
 # 小鹤前文 · 改进方案
 
+> 存档文档。文中的代码路径和命令对应 Git 标签 `flytype/pre-restructure`，相关代码已从主线删除。
+
 **存档**：这是甲时期的方案，当前方向见 [ROADMAP](ROADMAP.md)。
 
 2026-12-30，基于 0.2.12（`lattice-modern-phrases`）的离线回放和本机日志统计。除注明「已实装」的部分外，以下都是待实施的方案。公开回放只认原文一种写法，命中率偏保守。
@@ -126,8 +128,8 @@
 **改动位置**　不改解码搜索，也不需要把 123 单独重新解码。抽查首选错的 718 句，前缀正确率：全量结果汇总 36.8%，单独重新解码 34.6%。
 
 - `cursor/Model.swift`：`leadingChoices` 取代 `reliablePrefix`，挑出单字之前的候选。
-- `cursor/CursorEngine.swift`：调整候选排列。
-- `cursor/Check.swift`、`general/check_prefix.py`：同步自检，加入本例。
+- `ime/engine/CursorEngine.swift`：调整候选排列。
+- `debug/Check.swift`、`general/check_prefix.py`：同步自检，加入本例。
 
 ## 2. 长句不失效
 
@@ -259,7 +261,7 @@
 
 混打是最初的目标之一，例如「我用GitHub」「多啦A梦」。
 
-**现状**　分段模型判断每个键属于中文还是英文，中文部分再交给主模型。代码在 `general/mixed.py`、`general/script_model.py` 和 `cursor/Script.swift`，只接在单独的混输试打窗口，正式输入法没有接入。原来的标签 `script-labels.jsonl` 和权重 `script-technical` 已找不到，需要重新生成。
+**现状**　分段模型判断每个键属于中文还是英文，中文部分再交给主模型。代码在 `training/corpus/mixed.py`、`general/script_model.py` 和 `cursor/Script.swift`，只接在单独的混输试打窗口，正式输入法没有接入。原来的标签 `script-labels.jsonl` 和权重 `script-technical` 已找不到，需要重新生成。
 
 **先做评估集，再训练**　分四组：纯中文、纯英文、中英相邻、词内夹英文。每组都含全码与末字半码，来源与训练语料分开。
 

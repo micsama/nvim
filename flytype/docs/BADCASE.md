@@ -9,7 +9,7 @@
 ## 转全拼
 
 ```sh
-python -m general.keymap yimagvyima wom
+python -m training.eval.keymap yimagvyima wom
 ```
 
 得到 `yi ma gui yi ma` 和 `wo m*`。`*` 表示只打了末字的首键，`/` 分隔多种读音，`[xx?]` 表示无法识别。比如第一串可能是「一码归一码」，第二串可以是「我们」「我妈」「我妹」。
@@ -17,10 +17,10 @@ python -m general.keymap yimagvyima wom
 ## 找例子或复现
 
 ```sh
-python -m general.badcase --recent 5
-python -m general.badcase --recent 5 --signal explicit segmented deleted prefix
-python -m general.badcase yimagvyima --target 一码归一码
-python -m general.badcase wom --left 今天 --target 我妈
+python -m training.eval.badcase --recent 5
+python -m training.eval.badcase --recent 5 --signal explicit segmented deleted prefix
+python -m training.eval.badcase yimagvyima --target 一码归一码
+python -m training.eval.badcase wom --left 今天 --target 我妈
 ```
 
 也可以把键串换成日志中的 `id`，工具会带上当时的前文、首段查询和实际选择。`--target` 可以省略。主动改选和回删是线索，空格接受首选不代表用户认可。选了前缀也不代表认可后半段。若 `query` 和 `keys` 不同，复现的是首次选择时的 `query`，别用后来改过的结果判它对错。
@@ -40,8 +40,8 @@ python -m general.badcase wom --left 今天 --target 我妈
 给任一复现命令加 `--note`，工具会连同按键、前文、推测和复现结果一起记下。没有目标或复现失败也能记录。
 
 ```sh
-python -m general.badcase yimagvyima --target 一码归一码 --note '比较完整候选和首行展示。'
-python -m general.badcase --notes 10
+python -m training.eval.badcase yimagvyima --target 一码归一码 --note '比较完整候选和首行展示。'
+python -m training.eval.badcase --notes 10
 ```
 
 笔记追加到 `private/typing-test/badcases.jsonl`，不改原日志、标注、词库或模型。后续可按同一键串换模型复测。

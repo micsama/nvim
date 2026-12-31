@@ -41,7 +41,7 @@
 沿用上轮乙的本地训练文件与冻结数据。Mac 项目环境执行第一条，将 switch-data/rows.npz 同步到 WSL 的 private/key-actions 同名目录。随后两条用已有 Linux PyTorch CUDA 环境。取回 switch-large 和 deep-large 的 safetensors 后，其余命令在 Mac 的 PyTorch 环境执行。
 
 ```sh
-python -m general.key_switch_data
+python -m training.corpus.key_switch_data
 python -m general.key_direct switch
 python -m general.key_direct deep
 python -m general.key_rank_data
