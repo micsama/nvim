@@ -44,6 +44,8 @@ d=build/FlyCursor.app/Contents/Resources
 
 `--w2` 展开为 `FLYTYPE_RUN=w2 FLYTYPE_MODEL=transduce-phrases-w2-cuda-qat FLYTYPE_BITS=4 bash scripts/build.sh --check`，包含原生自检。只需迁移这一版时见 [Mac 最小文件清单](../README.md#在另一台-mac-复用当前模型)。以上两条 Python 回放还需要本机的固定开发集和测试集。
 
+在没有 CUDA 的 Mac 上，也可以用相同底座做 [MLX 语境微调、逐键对比和未收录英文组合词试打](results/w2-mac.md)。`bash scripts/build.sh --w2-trial` 只构建独立窗口。试打和系统构建都使用更新后的文字前缀缓存，仅试打版启用组合词提示。
+
 单独复测个人词、翻页和选词时，在 Mac 的 `flytype/` 目录用上面构建时生成的原生目标文件。引擎使用临时词表，不写入真实个人记录。
 
 ```sh

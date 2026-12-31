@@ -5,6 +5,7 @@
 > 2026-12-31 重组目录：代码分成 `ime/`、`training/`、`debug/`、`scripts/`，甲和早期实验的代码已删除。存档文档和早期报告里的 `general/`、`cursor/`、`app/` 路径及命令，以 Git 标签 `flytype/pre-restructure` 为准。
 
 ## 现状
+- [W2 在 Mac 上的三项实验](results/w2-mac.md) 包含两种语境微调、逐键缓存对照、英文组合词试打和跨机复现方法。
 - [W2 CUDA 复训与 M1 Pro 回放](results/w2-cuda.md) 记录本次迁移、训练耗时和新旧模型对比。
 - [版本简史](VERSIONS.md)：每个版本的关键改动、结论和对应提交。讨论时用版本名。
 - [模型架构图](architecture.html)：一张图看懂现在的模型，含逐步示例、束搜索和规模。

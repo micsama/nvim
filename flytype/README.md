@@ -28,17 +28,26 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 
 ### 使用当前模型
 
-先[准备环境](#准备环境)和[本地模型与词表](#在另一台-mac-复用当前模型)。构建通过后才会执行安装。
+先[准备环境](#准备环境)和[本地模型与词表](#在另一台-mac-复用当前模型)。使用本轮 W2 时执行以下命令，构建和自检通过后才安装。
 
 ```sh
-bash scripts/build.sh --check && bash build/安装小鹤.command
+bash scripts/build.sh --w2 && bash build/安装小鹤.command
 ```
+
+已有旧的 MLX 联合版权重并希望继续用它时，把 `--w2` 改成 `--check`。
 
 - **首次安装**会将应用放在 `~/Library/Input Methods/Xiaohe.app`。从菜单栏选择「小鹤前文」，应看到「小鹤前文 0.3.0 · 乙 · 中英联合模型」。若菜单中没有，打开「系统设置 → 键盘 → 文字输入 → 编辑」，添加「小鹤」下的「小鹤前文」。
 - **更新**时直接用同一条命令。小鹤正在使用时，安装器会自动切到已启用的系统「简体双拼」，退出旧进程，替换程序，再切回小鹤。切换或退出失败时保留原安装。已在用其他输入源，或更新期间改选了其他输入源，安装器会保留该选择。
 - 内容相同且已经启用时跳过安装。替换成功后删除被替换的程序。
 
 ### 独立试打
+
+**W2 试打版**在相同的 INT4 模型上测试文字前缀缓存和英文组合词。使用下方跨机包或按[实验记录](docs/results/w2-mac.md)准备词频，执行以下命令。窗口内切到 ABC 输入，个人词只在本次试打中生效，退出后清空。不会注册或切换系统输入法。
+
+```sh
+bash scripts/build.sh --w2-trial
+open "build/小鹤 W2 试打.app"
+```
 
 **INT4 试打版**采用扩大预训练的联合模型，支持句内中文公共词和个人词。准备好本地权重后运行 `bash scripts/build.sh --int4-trial`，打开 `build/小鹤 INT4 试打.app`，切到 ABC 输入。试打使用临时词库，不更改已安装输入法。[复训和同步](docs/RETRAIN.md) · [量化实测](docs/results/int4.md)
 
@@ -126,20 +135,24 @@ python -m pip install -r requirements.txt
 | 公共中文词条 | `private/key-actions/joint-lexicon/public.tsv` |
 | 动作表及词表 | `private/key-actions/table.json`、`private/key-actions/hints.json` |
 | 随包许可 | `data/corpus/sources/THUOCL/THUOCL-LICENSE`、`data/corpus/sources/jieba/jieba-LICENSE` |
+| 仅 W2 试打需要的英文词频 | `private/identifier-parts/counts.json` |
 
-用 [W2 文件清单](data/w2-mac.sha256) 可以在两台 Mac 间只拷贝这六个文件。以下命令都从 `flytype/` 执行。Git 只带源码和清单，已有独立复训结果时跳过原版文件校验。
+在 `mini.nvim` 上执行 `git pull --ff-only origin mini.nvim`，再进入 `flytype/`。Git 只带源码和清单。原版 [W2 清单](data/w2-mac.sha256)含六个文件，[独立试打清单](data/w2-trial.sha256)另加一个。已有自己的训练结果时使用对应权重和词表，跳过原版文件校验。
 
 ```sh
-# 原 Mac 上，可选。把生成的包单独传到新 Mac 的 flytype/ 目录。
-cut -c67- data/w2-mac.sha256 | tar -czf private/w2-mac.tar.gz -T -
-# 新 Mac 上，准备好 .venv 后执行
-tar -xzf w2-mac.tar.gz
+# 原 Mac 打包。只需要系统版时可省去第二份清单。
+mkdir -p build
+cut -c67- data/w2-mac.sha256 data/w2-trial.sha256 | COPYFILE_DISABLE=1 tar -czf build/w2-mac.tar.gz -T -
+# 把包单独传到新 Mac 的下载目录。在新机准备好 .venv 后，从 flytype/ 执行
+tar -xzf ~/Downloads/w2-mac.tar.gz
 shasum -a 256 -c data/w2-mac.sha256
+shasum -a 256 -c data/w2-trial.sha256  # 仅独立试打需要
+# 只试打时到此为止，执行上方的 --w2-trial。安装系统版才执行下面两行。
 bash scripts/build.sh --w2 && bash build/安装小鹤.command
 "$HOME/Library/Input Methods/Xiaohe.app/Contents/MacOS/FlyCursor" --check
 ```
 
-最后一行应显示 `transduce-phrases-w2-cuda-qat`。默认 MLX 构建的模型放在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`，用[常规安装命令](#使用当前模型)。
+最后一行应显示 `transduce-phrases-w2-cuda-qat`。默认 MLX 构建的模型放在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`，用[旧版安装选项](#使用当前模型)。
 
 ## 数据与用途
 
