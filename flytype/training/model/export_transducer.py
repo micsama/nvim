@@ -8,7 +8,7 @@ import shutil
 import numpy as np
 from safetensors.numpy import load_file
 
-from training.model.key_actions import Alphabet, OUT
+from training.model.key_actions import Alphabet, OUT, RUN
 from training.model.key_lexicon import Hints
 from training.model.joint_quant import packed
 
@@ -16,7 +16,8 @@ from training.model.joint_quant import packed
 def export(dest, model="transduce-adapt", bits=32):
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     assert len(abc.tokens) == 7995
-    weights = load_file(OUT / model / "model.safetensors")
+    path = RUN / model / "model.safetensors"
+    weights = load_file(path if path.exists() else OUT / model / "model.safetensors")
     dest.mkdir(parents=True, exist_ok=True)
     with (dest / "joint.bin").open("wb") as f:
         def tensor(name):
