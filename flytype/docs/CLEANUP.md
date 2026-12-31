@@ -4,14 +4,11 @@
 
 以下路径后续验证要读，**不改位置**：`private/domains-v1/`、`private/key-actions/`、`private/benchmark-v1/`。
 
-## 一、本机文件，删前要确认（不在 git 里，删了找不回）
+## 一、本机文件
 
-- [ ] `build/local-shell/`：甲 0.2.13 的源码快照和构建脚本。乙已正式替换甲，确认不再退回后可删。
-- [ ] 甲的权重：`private/cursor-modern-mean-pairs`、`private/lattice-half`。
-- [ ] `build/.cursor.isNzK5`（0.2.12 时期的最后一份旧 app 备份）、`build/.cursor.eTwN0M`（12-31 一次中断构建留下的暂存，32 MB）。`scripts/build.sh` 现在失败时会自动清理暂存目录，以后不会再堆。
-- [ ] `build/` 里的界面调试残留，约 1.5 MB：`PanelProbe.app` `PanelProbe.swift` `PanelStatus` `PanelStatus.swift` `review.sHr8Dm` `rows.5fd590`。
-- [ ] `private/` 根下未入库的脚本：`results_ime.py`、`typed_delta.py`、`window_coverage.py` 还能用，要长期用就挪进 `training/eval/` 入库。日志可以收进 `private/logs/`。
-- [ ] `build/` 下隔壁留的临时脚本（`compare-local.py`、`continue-joint.py`、`verify-mlx.py` 等）已改成新模块路径，有价值的挪进 `training/` 或 `debug/`，其余删掉。
+已于 2026-12-31 清完：甲的源码快照 `build/local-shell/` 和甲时期权重（`private/cursor-modern-*` 中未被代码引用的、`lattice-*`、`script-*`、`capacity`），`build/` 下的旧备份、一次性脚本和调试残留，`private/` 根下的一次性脚本。日志收进 `private/logs/`。
+
+`build/` 现在只放构建产物和乙的四层蒸馏对照 `build/ablations/`。`private/cursor-{modern,balanced,global-small,modern-mean-pairs}` 仍被语料脚本读取码表，留着。
 
 ## 二、代码简化（不是删除）
 
