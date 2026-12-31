@@ -243,7 +243,13 @@ final class CursorModel {
       let code = String(decoding: input[off..<end], as: UTF8.self)
       let legal = choices[code] ?? [0]
       let n = legal.count
-      let live = beams[off].sorted { $0.score > $1.score }.prefix(4)
+      // A Han action can already be one key ahead of a literal path. Compare
+      // both offsets before spending a text-model step on a distant alternative.
+      let paths = beams[off].sorted { $0.score > $1.score }.prefix(4)
+      guard let current = paths.first else { continue }
+      let best = beams[off+1].reduce(current.score) { max($0, $1.score) }
+      let live = paths.prefix { $0.score >= best - 7 }
+      if live.isEmpty { continue }
       let slot = Int32(bank + off*4)
       let count = Int32(live.count)
       let base: Int32
