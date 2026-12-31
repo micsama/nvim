@@ -146,7 +146,8 @@ final class CursorModel {
     }
     guard valid(keys) else { return nil }
     let fixed = String(decoding: keys, as: UTF8.self)
-    guard let alt = decode(fixed, left: left).sentences.first, let score = alt.score,
+    guard let alt = decode(fixed, left: left, minimum: minimum - logp).sentences.first,
+          let score = alt.score,
           alt.text.allSatisfy({ $0.isIdeograph }), logp + score.base >= minimum else { return nil }
     return Entry(text: alt.text, engineIndex: raw.utf8.count,
                  score: CandidateScore(raw: score.raw, base: score.base + logp), correctedKeys: fixed)
@@ -212,7 +213,7 @@ final class CursorModel {
   }
 
   func decode(_ raw: String, left: String, personal: [String: Float] = [:],
-              store: PersonalLexicon? = nil) -> Prediction {
+              store: PersonalLexicon? = nil, minimum: Float = -.infinity) -> Prediction {
     guard !raw.isEmpty else { return Prediction() }
     // Leave a right margin on unusually long compositions. A chunk can
     // end after a letter or a complete Han syllable, never halfway through it.
@@ -241,18 +242,20 @@ final class CursorModel {
     }
     return weights.withUnsafeBytes { bytes in
       let data = bytes.baseAddress!
-      let original = infer(raw, left: left, personal: personal, store: store, data: data)
       let han = Xiaohe.hanKeys(raw)
+      // For an alias, the first pass must still decide whether to normalize.
+      let original = infer(raw, left: left, personal: personal, store: store, data: data,
+                           minimum: han == raw ? minimum : -.infinity)
       // English can contain the same pairs (e.g. "readme"). Share a reading
       // only if the model resolved the entire input as Chinese.
       guard han != raw, original.sentences.first?.text.allSatisfy({ $0.isIdeograph }) == true
       else { return original }
-      return infer(raw, left: left, personal: personal, store: store, data: data, spelling: han)
+      return infer(raw, left: left, personal: personal, store: store, data: data, minimum: minimum, spelling: han)
     }
   }
 
   private func infer(_ raw: String, left: String, personal: [String: Float],
-                     store: PersonalLexicon?, data: UnsafeRawPointer, spelling: String? = nil) -> Prediction {
+                     store: PersonalLexicon?, data: UnsafeRawPointer, minimum: Float, spelling: String? = nil) -> Prediction {
     #if SEARCH_TRACE
     branches?.removeAll(keepingCapacity: true)
     #endif
@@ -316,7 +319,10 @@ final class CursorModel {
       let paths = beams[off].sorted { $0.score > $1.score }.prefix(Int(JointBeam))
       guard let current = paths.first else { continue }
       let best = beams[off+1].reduce(current.score) { max($0, $1.score) }
-      let live = paths.prefix { $0.score >= best - 7 }
+      // Both the remaining actions and the word end add log probabilities.
+      // An edit below its acceptance threshold can never qualify later.
+      let cutoff = max(best - 7, minimum)
+      let live = paths.prefix { $0.score >= cutoff }
       if live.isEmpty { continue }
       let count = Int32(live.count)
       let base: Int32

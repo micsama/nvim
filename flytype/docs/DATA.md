@@ -8,6 +8,22 @@
 
 验证只用其他文档。排除在历史预训练材料、词表和三批新增训练语料中命中的片段，按键去重，固定纯中文和中英混写各 1,500 条。在引擎中回放原键，英文小写，不计候选显示格式。用 `python debug/bench.py --rows private/engineering/engineering.jsonl <Resources>` 复测。
 
+### 跨项目回放
+
+[Vue 中文文档](https://github.com/vuejs-translations/docs-zh-cn/blob/8913dbccca4c5004f51d2f54c5e1c42e284b7cd9/LICENSE) 和 [React 中文文档](https://github.com/reactjs/zh-hans.react.dev/blob/337378d3566cadf2b525fa665533edba867a1975/LICENSE-DOCS.md) 只用于回放，文档文字标注 CC BY 4.0。两者都用独立目录，提交号固定在 `engineering.py`。按上面的清洗规则取 6～24 个字符的片段，忽略英文大小写查重，排除前一组验证按键。保留全部 12,417 条纯中文和 8,338 条混写。按键训练的基础、extra、direct 和 W7 窗口还原后，均未发现目标全文重合。
+
+另从这两个项目的原文提取两段式驼峰标识符，包含代码示例。按小写去重。已见范围限定在英文提示表、MDN 训练文章提取的标识符和新增工程句中的英文串。部件只查英文提示表和 MDN 训练计数，回放词不写入提示。复跑时先生成同项目验证集，再运行以下命令。
+
+```sh
+python -m training.corpus.engineering --projects
+python -m training.corpus.tech identifiers --projects
+python debug/bench.py --rows private/engineering/projects.jsonl "$resources"
+python debug/after_english.py "$resources" --projects
+python debug/bench.py --rows private/identifier-parts/projects.jsonl "$resources" "$trial"
+```
+
+`resources` 和 `trial` 使用相同权重，后者导出时多传 `--english-parts private/identifier-parts/counts.json`。结果见[跨项目工程输入](results/round-0.5.md#跨项目工程输入)。
+
 ## 低频词和技术片段转按键
 
 [context_data.py](../training/corpus/context_data.py) 在独立的 `FLYTYPE_RUN` 内追加训练窗口，沿用按键、词段和文章留出规则。先备好 domains-v1 和 everyday。整词留出名单以 round-0.4 的 558,229 条原始窗口为准，独立纠错模型也从这里取原键并再做查重。换用清理后的窗口会改变三个可选词，进而改变随机抽取的整份名单。缺少原始窗口时按[复训说明](RETRAIN.md#准备输入)重建。W 系列联合训练均使用清理后的窗口，各组短语阶段会自动生成自己的提示缓存。

@@ -1,4 +1,5 @@
 """Chinese CS texts and engineering manuals. Keep Latin names in prose."""
+import argparse
 from collections import Counter, defaultdict
 import json
 import random
@@ -22,6 +23,12 @@ SOURCES = {
     "kubernetes/website": ("c6e0a8a90e50af8bab133a1f876779a7dd9df4e4",
                            r"content/zh-cn/docs/(?:concepts|tasks|setup|tutorials)/.+\.md"),
 }
+PROJECTS = {
+    "vuejs-translations/docs-zh-cn": ("8913dbccca4c5004f51d2f54c5e1c42e284b7cd9",
+                                      r"src/(guide|api|tutorial)/.+\.md"),
+    "reactjs/zh-hans.react.dev": ("337378d3566cadf2b525fa665533edba867a1975",
+                                  r"src/content/(learn|reference)/.+\.mdx?"),
+}
 
 
 def clauses(text):
@@ -44,11 +51,15 @@ def clauses(text):
                 yield t
 
 
+def fetch(folder, sources):
+    folder.mkdir(exist_ok=True)
+    for repo, (rev, _) in sources.items():
+        course_text.get(f"https://codeload.github.com/{repo}/tar.gz/{rev}", folder/(repo.split("/")[1]+".tar.gz"))
+
+
 def prepare():
-    BASE.mkdir(exist_ok=True)
+    fetch(BASE, SOURCES)
     DEST.mkdir(exist_ok=True)
-    for repo, (rev, _) in SOURCES.items():
-        course_text.get(f"https://codeload.github.com/{repo}/tar.gz/{rev}", BASE/(repo.split("/")[1]+".tar.gz"))
     held = {r["targets"][0] for split in ("dev", "test")
             for r in map(json.loads, (OUT.parent/f"domains-v1/{split}.jsonl").open())}
     for path in (OUT.parent/"everyday/daily.jsonl", OUT/"runs/w2/words.jsonl"):
@@ -76,11 +87,15 @@ def prepare():
                                for (g, w), b in buffers.items()})
 
 
-def validation():
+def validation(projects=False):
     # Match the complete text against training, even when it was inside a longer clause.
+    folder, sources = BASE, SOURCES
+    if projects:
+        folder, sources = BASE.with_name("engineering-eval"), PROJECTS
+        fetch(folder, sources)
     pool = {}
-    for source, doc, body in course_text.chapters(BASE, SOURCES):
-        if split_for(source+"/"+doc) == "dev":
+    for source, doc, body in course_text.chapters(folder, sources):
+        if projects or split_for(source+"/"+doc) == "dev":
             for t in clauses(body):
                 if len(t) >= 6:
                     pool.setdefault(t, source)
@@ -92,15 +107,20 @@ def validation():
                 for rows in parts.values():
                     yield from decode(rows)
 
-    known = {t for t, _ in benchmark.matches(set(pool), training())}
+    corpus = (t.lower() for t in training()) if projects else training()
+    known = {t for t, _ in benchmark.matches(set(pool), corpus)}
     rng = random.Random(206)
     choices = [t for t in pool if t not in known]
     rng.shuffle(choices)
     counts, seen = Counter(), set()
-    with (DEST/"engineering.jsonl").open("w") as out:
+    path = DEST/"engineering.jsonl"
+    if projects:
+        seen.update(r["keys"] for r in map(json.loads, path.open()))
+        path = DEST/"projects.jsonl"
+    with path.open("w") as out:
         for t in choices:
             group = "mixed" if any(c.isascii() for c in t) else "tech"
-            if counts[group] >= 1500:
+            if not projects and counts[group] >= 1500:
                 continue
             try:
                 raw = convert(t)["keys"]
@@ -117,5 +137,9 @@ def validation():
 
 
 if __name__ == "__main__":
-    prepare()
-    validation()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--projects", action="store_true", help="only build the cross-project evaluation")
+    args = parser.parse_args()
+    if not args.projects:
+        prepare()
+    validation(args.projects)

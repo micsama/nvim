@@ -83,7 +83,7 @@ def prepare(docs, source):
     print(report)
 
 
-def identifiers():
+def identifiers(projects=False):
     """Collect English components from the training articles, never from the query."""
     from training.model.key_lexicon import Hints
     if not all(p.is_file() for p in (ARCHIVE, OUT/"train.jsonl", OUT/"dev.jsonl")):
@@ -119,17 +119,36 @@ def identifiers():
                 else:
                     candidates.setdefault(word, row)
     (dest/"counts.json").write_text(json.dumps(parts, sort_keys=True))
-    novel = sorted(candidates.keys() - seen - Hints().words.keys())
+    words = Hints().words.keys()
+    novel = sorted(candidates.keys() - seen - words)
     with (dest/"dev.jsonl").open("w") as out:
         for word in novel:
             print(json.dumps(dict(candidates[word], group="identifier", left="",
                                   keys=word, targets=[word])), file=out)
     print("MDN train identifiers", len(seen), "parts", len(parts), "dev novel", len(novel))
+    if projects:
+        from training.corpus import course_text, engineering
+        from training.corpus.context_data import texts
+        # Keep project examples out of the counts used by the model.
+        known = words | seen | {w for t in texts("engineering") for w in re.findall("[a-z]+", t)}
+        pieces = words | parts.keys()
+        groups = {}
+        folder = engineering.BASE.with_name("engineering-eval")
+        for _, _, body in course_text.chapters(folder, engineering.PROJECTS):
+            for match in pattern.finditer(body):
+                word = match[0].lower()
+                both = match[1] in pieces and match[2].lower() in pieces
+                group = "parts" if both else "unknown"
+                groups.setdefault(word, "seen" if word in known else group)
+        with (dest/"projects.jsonl").open("w") as out:
+            for word, group in sorted(groups.items()):
+                print(json.dumps(dict(group=group, left="", keys=word, targets=[word])), file=out)
+        print("project identifiers", Counter(groups.values()))
 
 
 if __name__ == "__main__":
     import argparse
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("action", choices=("identifiers",))
-    cli.parse_args()
-    identifiers()
+    cli.add_argument("--projects", action="store_true", help="collect separate evaluation queries from the held-out projects")
+    identifiers(cli.parse_args().projects)
