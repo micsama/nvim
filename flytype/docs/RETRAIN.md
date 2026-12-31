@@ -97,6 +97,21 @@ python debug/bench.py "$d"
 
 回放使用已编译的 `build/CursorCheck`。本轮中间组沿用收窄搜索之前的引擎，最终候选用随标签提交的引擎。纠错独立训练，见[省键与邻键](results/round-0.5.md#原生纠错备选)。
 
+### 构建 v0.4.0-rc1
+
+按上节用 `name=w4` 训到词尾，另用 `FLYTYPE_RUN=x5-clean python -m training.model.key_edits` 准备纠错。已有这两份权重可直接构建。第一次准备目录和链接，后续重建只运行最后两行。
+
+```sh
+d=private/key-actions/runs/v0.4.0-rc1
+mkdir -p "$d"
+ln -s ../w4-end/transduce-phrases-lccc-qat "$d/transduce-phrases-v0.4.0-rc1"
+ln -s ../x5-clean/key-edits "$d/key-edits"
+FLYTYPE_RUN=v0.4.0-rc1 FLYTYPE_MODEL=transduce-phrases-v0.4.0-rc1 FLYTYPE_BITS=4 bash scripts/build.sh --check
+build/FlyCursor.app/Contents/MacOS/FlyCursor --check
+```
+
+最后一行应输出 `transduce-phrases-v0.4.0-rc1`。候选模型名写在资源目录的 `joint.json`，应用外壳仍为 0.3.0。命令只在 `build/` 构建和自检，不会替换已安装的输入法。代码标签不含权重。
+
 ## v0.3.0-mlx · Apple Silicon 训练
 
 在 `flytype/` 使用 [Mac 环境](../README.md#准备环境)。准备下面 CUDA 流程列出的训练输入和两个缓存目录，MLX 会自行训练按键主干，无需 `switch-large/model.safetensors`。先在新终端执行，或清除上文的 `FLYTYPE_HISTORY` 和 `FLYTYPE_RUN`。按顺序执行，各阶段可从前一个已完成的检查点继续。输出目录与 CUDA 版同名。
