@@ -24,6 +24,17 @@
 - **round-0.4**（[结果](results/round-0.4.md)）：
   - 甲组是新按键数据配原文字模型。独立测试集首选 71.15%（v0.3.0-mlx 为 70.69%），英文后出字母从 126 条降到 3 条，新闻和维基各涨 5～6 个点。
   - 乙组是同样的按键数据，换成 domains-v2-4x256 文字模型。训练完成后导出到 `runs/round-0.4b/Resources`（先从安装包复制 readings.json、public.tsv 和 phrases.bin，再导出），用上面那套评测和甲组比。比完把乙组结果补进 round-0.4.md，两组里更好的作为 round-0.5 的基线。
+    - 乙组训练的日志在 `runs/round-0.4b/joint.log`，用 `python debug/progress.py` 看进度。三个阶段（joint、phrases、qat）都显示「完成」后再导出，命令如下：
+
+      ```sh
+      R="$HOME/Library/Input Methods/Xiaohe.app/Contents/Resources"
+      D=private/key-actions/runs/round-0.4b/Resources; mkdir -p $D
+      cp "$R"/{readings.json,public.tsv,phrases.bin} $D/
+      FLYTYPE_RUN=round-0.4b .venv/bin/python -m training.model.export_transducer $D --model transduce-phrases-lccc-qat --bits 4
+      python debug/bench.py "$R" private/key-actions/runs/round-0.4/Resources $D
+      python debug/after_english.py $D
+      ```
+    - 甲组的英文前文测试、回归表和整句评测结果已经有了，见 round-0.4.md 和上面的数字，整句评测明细在 `runs/round-0.4/bench.tsv`。
 - **原生引擎已支持不同尺寸**（提交 `a925a15`）：按键编码器层数、文字模型宽度和块数都从 `joint.json` 读。导出脚本按权重形状自动推断尺寸，训练脚本的融合层宽度也跟着文字模型走。所以 6×384 文字模型和 4 层编码器都能直接导出、装进引擎。
 - **可用的文字模型**都在 `runs/round-0.4/` 下：
   - `domains-v2-4x256-206`；
