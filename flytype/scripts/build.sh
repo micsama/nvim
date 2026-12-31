@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
 usage() {
-  echo "Usage: bash scripts/build.sh [--check | --w2 | --w2-trial | --phrase-trial | --int4-trial]" >&2
+  echo "Usage: bash scripts/build.sh [--check | --w2 | --w2-trial | --prefix-trial | --word-trial | --phrase-trial | --int4-trial]" >&2
   exit 2
 }
 [[ $# -le 1 ]] || usage
@@ -20,15 +20,27 @@ trial=""
 parts=""
 case "${1:-}" in
   ""|--check) ;;
-  --w2|--w2-trial)
+  --prefix-trial)
+    export FLYTYPE_RUN=${FLYTYPE_RUN:-w2}
+    model=${FLYTYPE_MODEL:-transduce-phrases-w2-cuda-qat}
+    trial="小鹤前缀试打"
+    ident=PathPrefixTrial ;;
+  --w2|--w2-trial|--word-trial)
     export FLYTYPE_RUN=w2
     model=transduce-phrases-w2-cuda-qat
     bits=4
-    if [[ "$1" == --w2-trial ]]; then
-      trial="小鹤 W2 试打"
-      ident=W2Trial
+    if [[ "$1" != --w2 ]]; then
       parts=private/identifier-parts/counts.json
       if [[ ! -f "$parts" ]]; then .venv/bin/python -m training.corpus.tech identifiers; fi
+    fi
+    if [[ "$1" == --word-trial ]]; then
+      trial="小鹤 W2 整词试打"
+      ident=W2WordTrial
+      export FLYTYPE_RUN=w2-word-trial
+      model=transduce-phrases-context-joint-qat
+    elif [[ "$1" == --w2-trial ]]; then
+      trial="小鹤 W2 试打"
+      ident=W2Trial
     else
       set -- --check
     fi ;;
@@ -45,6 +57,10 @@ case "${1:-}" in
 esac
 args=("$out/Resources" --model "$model" --bits "$bits")
 if [[ -n "$parts" ]]; then args+=(--english-parts "$parts"); fi
+case "${1:-}" in
+  --prefix-trial) args+=(--path-prefix) ;;
+  --word-trial) args+=(--word-reader --path-prefix) ;;
+esac
 .venv/bin/python -m training.model.export_transducer "${args[@]}"
 cp data/catalog.tsv data/books.tsv "$out/Resources/Licenses/"
 cp data/corpus/sources/{THUOCL/THUOCL-LICENSE,jieba/jieba-LICENSE} "$out/Resources/Licenses/"
@@ -70,10 +86,16 @@ xcrun clang -O3 -Wall -c ime/engine/Warm.c -o build/Warm.o
 xcrun clang -O3 -Wall -c ime/engine/Transducer.c -o build/Joint.o
 common=(ime/engine/*.swift build/Warm.o build/Joint.o)
 ui=(ime/app/{Theme,Look,Motion,Charm,Settings,Panel,Drawing}.swift)
+build_and_check_replay() {
+  xcrun swiftc "${flags[@]}" -D SEARCH_TRACE "${common[@]}" debug/Check.swift -o build/CursorCheck
+  xcrun swiftc "${flags[@]}" "${common[@]}" debug/Effort.swift -o build/Effort
+  build/CursorCheck "$1" < /dev/null
+}
 xcrun swiftc "${flags[@]}" "${common[@]}" "${ui[@]}" debug/{Preview,Trial}.swift -o "$out/MacOS/FlyCursor"
 codesign --force --sign - "$stage/小鹤前文试打.app"
 codesign --verify --strict --deep "$stage/小鹤前文试打.app"
 if [[ -n "$trial" ]]; then
+  if [[ "$1" == --word-trial ]]; then build_and_check_replay "$out/Resources"; fi
   dest="build/$trial.app"
   if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous"; fi
   mv "$stage/小鹤前文试打.app" "$dest"
@@ -117,8 +139,7 @@ codesign --verify --strict --deep "$stage/FlyCursor.app"
 if [[ "${1:-}" == "--check" ]]; then
   [[ "$(plutil -extract TICapsLockLanguageSwitchCapable raw "$server/Info.plist")" == true ]]
   [[ "$(plutil -extract ComponentInputModeDict.tsVisibleInputModeOrderedArrayKey.0 raw "$server/Info.plist")" == local.inputmethod.Xiaohe.Shuangpin ]]
-  xcrun swiftc "${flags[@]}" "${common[@]}" debug/Check.swift -o build/CursorCheck
-  build/CursorCheck "$server/Resources" < /dev/null
+  build_and_check_replay "$server/Resources"
 fi
 if [[ -d build/FlyCursor.app ]]; then mv build/FlyCursor.app "$stage/previous-ime"; fi
 mv "$stage/FlyCursor.app" build/

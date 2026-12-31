@@ -5,6 +5,7 @@ final class CursorModel {
   let checkpoint: String
   private let phrases: PhraseTable?
   private let readWords: Bool
+  private let pathPrefix: Bool
   let contextLength = Int(JointContext) - 1
   let readings: [String: String]
   let names: [String: String]
@@ -34,6 +35,7 @@ final class CursorModel {
   private struct Config: Decodable {
     let model: String?
     let wordReader: Bool?
+    let pathPrefix: Bool?
     let bits: Int32?
     let layers: Int32?
     let width: Int32?
@@ -66,6 +68,7 @@ final class CursorModel {
     checkpoint = cfg.model ?? "transduce-adapt"
     let bits = cfg.bits ?? 32, layers = cfg.layers ?? 8, width = cfg.width ?? 256, blocks = cfg.blocks ?? 4
     readWords = cfg.wordReader == true
+    pathPrefix = cfg.pathPrefix == true
     if readWords {
       guard checkpoint == "transduce-phrases-context-joint-qat", width == 384, bits == 4
       else { throw CocoaError(.fileReadCorruptFile) }
@@ -408,7 +411,7 @@ final class CursorModel {
         score: CandidateScore(raw: nil, base: finals.last!.final, personal: learned.value,
                               personalOnly: true)), at: 1)
     }
-    if readWords, let best = result.sentences.first, best.text.count > 2, let score = best.score?.raw {
+    if pathPrefix, let best = result.sentences.first, best.text.count > 2, let score = best.score?.raw {
       // Every prefix of the winner survived its own expansion. Read the
       // cumulative probabilities before later pruning erased alternatives.
       // A length-n prefix is useful when it is right but the full path is

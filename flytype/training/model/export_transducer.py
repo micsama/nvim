@@ -32,7 +32,8 @@ def export_words(dest, embeddings):
     assert not weights
 
 
-def export(dest, model="transduce-adapt", bits=32, english_parts=None, word_reader=False):
+def export(dest, model="transduce-adapt", bits=32, english_parts=None, word_reader=False,
+           path_prefix=False):
     abc = Alphabet(json.loads((OUT / "table.json").read_text()))
     assert len(abc.tokens) == 7995
     path = RUN / model / "model.safetensors"
@@ -101,6 +102,8 @@ def export(dest, model="transduce-adapt", bits=32, english_parts=None, word_read
         meta["endWeight"] = .5
     if word_reader:
         meta["wordReader"] = True
+    if path_prefix:
+        meta["pathPrefix"] = True
     edits = RUN/"key-edits/model.safetensors"
     if edits.exists():
         from training.model.key_edits import LETTERS, NEAR
@@ -121,4 +124,5 @@ if __name__ == "__main__":
     parser.add_argument("--bits", type=int, choices=(4,8,32), default=32)
     parser.add_argument("--english-parts", type=Path, help="experimental training-only identifier counts")
     parser.add_argument("--word-reader", action="store_true", help="shared public and personal word reader")
+    parser.add_argument("--path-prefix", action="store_true", help="show a prefix by expected savings")
     export(**vars(parser.parse_args()))
