@@ -17,13 +17,17 @@ import Foundation
       let answers = Set(fields.dropFirst(2))
       // Compare completed syllables and the actual stopping point only.
       // A flip from a wrong interpretation to a correct one is not a regression.
-      var previous = 0, regressions = 0
+      var previous = 0, best = 0, regressions = 0, firstLossAtStop = 0
       for (i, key) in raw.enumerated() {
         _ = engine.handle(String(key))
         if trajectory && (i % 2 == 1 || i + 1 == raw.count) {
           let top = engine.frame.items.first?.text ?? ""
           let correct = answers.map { top.commonPrefix(with: $0).count }.max() ?? 0
-          if correct < previous { regressions += 1 }
+          if correct < previous {
+            if regressions == 0 && i + 1 == raw.count { firstLossAtStop = 1 }
+            regressions += 1
+          }
+          best = max(best, correct)
           previous = correct
         }
       }
@@ -46,7 +50,9 @@ import Foundation
         } else { break }
       }
       var row = [raw.count, committed.count, first ? 1 : 0, picks, tabs, answers.contains(committed) ? 1 : 0]
-      if trajectory { row.append(regressions) }
+      // Measure recovery before any manual pick. A restored prefix may still
+      // be followed by an incorrect suffix.
+      if trajectory { row += [regressions, best - previous, firstLossAtStop] }
       print(row.map(String.init).joined(separator: " "))
     }
   }

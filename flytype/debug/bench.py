@@ -249,9 +249,10 @@ def usage(resources, selected, effort):
         chunks = (selected[i:i+40] for i in range(0, len(selected), 40))
         for part in pool.map(replay_chunk, chunks):
             results.extend(part)
-            for key, (_, _, first, picks, tabs, ok, regressions) in part:
+            for key, (_, _, first, picks, tabs, ok, regressions, gap, late) in part:
                 stats[key].update(n=1, first=first, picks=picks, tabs=tabs, ok=ok,
                                   prefix_lost=int(regressions > 0), regressions=regressions,
+                                  unrecovered=int(gap > 0), lost_chars=gap, first_loss_at_stop=late,
                                   extra=picks+tabs-1 if ok else 0)
     total = collections.Counter()
     for key, counts in sorted(stats.items()):

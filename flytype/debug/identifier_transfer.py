@@ -101,6 +101,20 @@ def prepare(root):
                 print(json.dumps(example, ensure_ascii=False), file=f)
 
 
+def continue_name(root, exe):
+    """An English prefix is already committed. The next input can still be English."""
+    pairs = [
+        r["parts"]
+        for r in map(json.loads, (DEST / "external-dev.jsonl").open())
+        if r["style"] == "identifier"
+    ]
+    rows = query(exe, root, ["--decode"], [f"{left}\t{raw}\n" for left, raw in pairs])
+    counts = Counter()
+    for (_, raw), options in zip(pairs, rows, strict=True):
+        counts.update(n=1, first=int(raw == options[0]), top3=int(raw in options[:3]))
+    print("committed first part", dict(counts))
+
+
 def compare(base, trial, exe):
     rows = list(map(json.loads, (DEST / "external-dev.jsonl").open()))
     hits = subprocess.run(
@@ -130,10 +144,16 @@ def compare(base, trial, exe):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("trial", type=Path)
-    cli.add_argument("--prepare", action="store_true")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true")
+    mode.add_argument(
+        "--continue-name", action="store_true", help="commit the first part and type the rest"
+    )
     args = cli.parse_args()
     if args.prepare:
         prepare(args.trial)
+    elif args.continue_name:
+        continue_name(args.trial, ROOT / "build/CursorCheck")
     else:
         config = json.loads((args.trial / "joint.json").read_text())
         del config["englishParts"]
