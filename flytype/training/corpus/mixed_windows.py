@@ -304,11 +304,72 @@ def features(raw, english, parts):
     return items
 
 
-def align():
-    buckets, stats = defaultdict(list), Counter()
+def frequencies():
     english = {w: log1p(n) / 5 for w, (_, n) in Hints().words.items()}
     parts = json.loads((OUT.parent / "identifier-parts/counts.json").read_text())
     parts = {k: log1p(n) / 5 for k, n in parts.items()}
+    return english, parts
+
+
+def paired_controls(hints):
+    """Retain one unambiguous pair of natural contexts per key during mixed training."""
+    held = protect_evaluation()
+    examples = defaultdict(dict)
+    for folder in (CACHE, CONTRAST):
+        source = str((folder / "train.jsonl").relative_to(CACHE))
+        for line, r in enumerate(map(json.loads, (folder / "train.jsonl").open()), 1):
+            left, keys, target = r["left"][-8:], r["keys"], r["target"]
+            if len(left) < 2 or not 2 <= len(target) <= 3 or keys in held:
+                continue
+            # Exclude that context if the same visible input has multiple labels.
+            by_left = examples[keys]
+            previous = by_left.setdefault(left, (target, source, line))
+            if previous and previous[0] != target:
+                by_left[left] = None
+
+    rng = random.Random(SEED)
+    groups = [[], []]
+    for keys, group in sorted(examples.items()):
+        by_word = defaultdict(list)
+        for left, record in group.items():
+            if record:
+                by_word[record[0]].append((left, *record))
+        if len(by_word) < 2:
+            continue
+        a, b = (rng.choice(by_word[w]) for w in rng.sample(sorted(by_word), 2))
+        texts = [context[0] + answer[1] for context in (a, b) for answer in (a, b)]
+        if not any(t in causal_data.blocked or causal_data.overlaps(t) for t in texts):
+            groups[len(keys) % 2].append((keys, a, b))
+    count = min(8192, *map(len, groups))
+    pairs = rng.sample(groups[0], count) + rng.sample(groups[1], count)
+
+    # Keep all four traversals together when the trainer shuffles rows. Each
+    # source pointer refers to the original labelled training window.
+    english, parts = frequencies()
+    table = {tuple(r): i for i, r in enumerate(hints)}
+    rows = np.zeros((len(pairs), 4, 6, 16), np.int32)
+    rows[:, :, 4, :] = -100
+    with (DEST / "pairs.jsonl").open("w") as out:
+        for i, (keys, a, b) in enumerate(pairs):
+            spans = [
+                table.setdefault(tuple(np.float32(x)), len(table)) for x in features(keys, english, parts)
+            ]
+            for j, (left, *_) in enumerate((a, b)):
+                ids = ABC.input(left, keys)
+                for k, (_, word, *_) in enumerate((a, b)):
+                    row = rows[i, 2 * j + k]
+                    row[0, : len(ids)] = ids
+                    row[1:5, : len(word)] = np.asarray(ABC.align(left, keys, word)).T
+                    row[5, len(left) + 1 : len(ids)] = spans
+            refs = [dict(file=file, line=line) for _, _, file, line in (a, b)]
+            print(json.dumps(dict(keys=keys, split="train", sources=refs)), file=out)
+    print("context pairs, full and half", count, count, flush=True)
+    return rows.reshape(-1, 6, 64), np.asarray(list(table), np.float32)
+
+
+def align():
+    buckets, stats = defaultdict(list), Counter()
+    english, parts = frequencies()
     table = {(0.0,) * 5: 0}
     with (DEST / "fit.jsonl").open("w") as f:
         for r in training_rows():

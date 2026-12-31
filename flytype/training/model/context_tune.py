@@ -195,14 +195,46 @@ def tune():
     m.save(original, STAGE, dict(base=W2.name, seed=m.SEED, windows=sum(map(len, rows))))
 
 
-def switch(source):
+def paired_loss(model, packed, english, batch):
+    """Compare both complete answers under each context, before the word layer."""
+    # Per pair the order is cA-A, cA-B, cB-A, cB-B. Each has its own
+    # autoregressive history. A shared preference for A cancels in the gap.
+    paths = batch.reshape(-1, 6, 16)
+    scores = m.joint_scores(model, paths, english, training=False, actions_limit=3)
+    labels = paths[:, 4, :3]
+    logp = nn.log_softmax(scores, -1)
+    nll = -mx.take_along_axis(logp, mx.maximum(0, labels)[..., None], -1)[..., 0]
+    cost = mx.where(labels >= 0, nll, 0.0).sum(-1).reshape(len(batch), 4)
+    gap = cost[:, 1] + cost[:, 2] - cost[:, 0] - cost[:, 3]
+
+    # Only the two observed inputs receive ordinary supervised and teacher
+    # losses. The swapped paths participate exclusively in the contrast.
+    real = paths.reshape(len(batch), 4, 6, 16)[:, ::3].reshape(-1, 6, 16)
+    reference = m.joint_scores(packed, real, english, training=False, actions_limit=3)
+    pred = logp.reshape(len(batch), 4, 3, -1)[:, ::3].reshape(reference.shape)
+    prior = -(mx.softmax(reference, -1) * pred).sum(-1)
+    mask = real[:, 4, :3] >= 0
+    return (
+        0.08 * nn.softplus(-gap / 2).mean()
+        + 0.10 * (cost[:, 0] + cost[:, 3]).sum() / mask.sum()
+        + 0.60 * mx.where(mask, prior, 0.0).sum() / mask.sum()
+    )
+
+
+def switch(source, pair_context):
     """Train copy vs Han inside the same joint distribution. No extra inference stage."""
     folder = CACHE / "mixed"
     full = m.load(source / STAGE)
     packed = {k: quantized(v) for k, v in m.load(source / STAGE).items() if k != "phrases"}
     with np.load(folder / "data.npz") as archive:
         rows = [archive[k] for k in sorted(archive)]
-    english = (mx.array(np.load(folder / "hints.npy")),)
+    hints = np.load(folder / "hints.npy")
+    if pair_context:
+        from training.corpus.mixed_windows import paired_controls
+
+        controls, hints = paired_controls(hints)
+        rows.append(controls)
+    english = (mx.array(hints),)
     params = {
         "keys": {n: v for n, v in full["keys"].items() if n.startswith(("layers.2.", "layers.3."))},
         "english": full["english"],
@@ -213,6 +245,8 @@ def switch(source):
         model = packed.copy()
         for group, values in weights.items():
             model[group] = {**packed[group], **{n: m.fake_int4(v) for n, v in values.items()}}
+        if batch.shape[1] == 6:  # Paired paths have no script-type channel.
+            return paired_loss(model, packed, english, batch)
         kind = batch[:, 6, :1]
         labels = batch[:, 4]
         active = labels >= 0
@@ -241,7 +275,16 @@ def switch(source):
     )
     for group, delta in update.items():
         full[group].update(delta)
-    m.save(full, STAGE, dict(seed=m.SEED, source=source.name, windows=sum(map(len, rows))))
+    m.save(
+        full,
+        STAGE,
+        dict(
+            seed=m.SEED,
+            source=source.name,
+            windows=sum(map(len, rows)),
+            pairs=len(controls) if pair_context else 0,
+        ),
+    )
     (m.RUN / "paths").mkdir(exist_ok=True)
     shutil.copyfile(source / "paths/model.safetensors", m.RUN / "paths/model.safetensors")
 
@@ -250,6 +293,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("stage", choices=("teacher", "tune", "states", "contrast", "words", "switch"))
     cli.add_argument("--source", help="run with the tuned backbone and trained word reader")
+    cli.add_argument("--pair-context", action="store_true", help="rehearse both readings during switch")
     args = cli.parse_args()
     stage = args.stage
     if m.RUN in (m.OUT, BASE):
@@ -262,7 +306,7 @@ if __name__ == "__main__":
     elif stage == "switch":
         if not args.source or m.RUN == BASE.parent / args.source:
             cli.error("choose a different --source run for the switch stage")
-        switch(BASE.parent / args.source)
+        switch(BASE.parent / args.source, args.pair_context)
     elif stage == "words":
         from training.model.word_paths import train
 
