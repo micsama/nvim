@@ -84,6 +84,39 @@ def rehearsal():
                 yield left, terms[word], word
 
 
+def repeated():
+    # A complete utterance elsewhere is evidence that the last few words
+    # make a sensible conversion on their own. Keep one real lead-in per ending.
+    def utterances():
+        for line in (DATA/"modern.tsv").open():
+            source, keys, text = line.rstrip().split("\t")
+            if source != "lccc" and len(keys) == 2*len(text):
+                yield text
+
+    candidates = {t for t in utterances() if 4 <= len(t) <= 10}
+    rng = random.Random(206)
+    counts, picked = Counter(), {}
+    cut = word_breaker(DATA/"sources/jieba/jieba-dict.txt")
+    for corpus in (utterances(), texts("domains-v1"), texts("everyday")):
+        for text in corpus:
+            for n in range(min(10, len(text)-2), 3, -1):
+                tail = text[-n:]
+                if tail not in candidates or len(text)-n not in cut(text):
+                    continue
+                counts[tail] += 1
+                if rng.randrange(counts[tail]) == 0:
+                    picked[tail] = text
+                break
+    for word, text in picked.items():
+        left = text[:-len(word)][-12:]
+        try:
+            keys = convert(text)["keys"][-2*len(word):]
+        except ValueError:
+            continue
+        yield "", keys, word
+        yield left, keys, word
+
+
 def prepare(base, samples):
     held = held_switch_keys()
     for path in (OUT/"runs/w2/words.jsonl", OUT.parent/"everyday/daily.jsonl"):
@@ -112,7 +145,7 @@ def prepare(base, samples):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    choices = {"tail": tail, "engineering": engineering, "rehearsal": rehearsal}
+    choices = {"tail": tail, "engineering": engineering, "rehearsal": rehearsal, "repeated": repeated}
     parser.add_argument("source", choices=choices)
     parser.add_argument("--base", default="clean-switch")
     args = parser.parse_args()
