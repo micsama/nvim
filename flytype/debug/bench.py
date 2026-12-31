@@ -135,8 +135,8 @@ def english_dictionary(resources, dictionary):
     print(resources, "新增词", len(extra), "需回放", len(rows), flush=True)
     with TemporaryDirectory() as folder:
         dest = Path(folder)
-        for name in ("joint.bin", "readings.json", "phrases.bin", "public.tsv"):
-            (dest/name).symlink_to(base/name)
+        for path in (*base.glob("*.bin"), base/"readings.json", base/"public.tsv"):
+            (dest/path.name).symlink_to(path)
         (dest/"joint.json").write_text(json.dumps(config, ensure_ascii=False))
         for r, old, new in zip(rows, decode(rows, base), decode(rows, dest), strict=True):
             targets = set(r["targets"])
