@@ -15,10 +15,11 @@ WIDTHS = (6, 10, 14, 18, 24)
 BATCH = 40
 
 
-def initialize():
+def initialize(extra=()):
     global exclusions, terms, translate, blocked
     exclusions = defaultdict(set)
     held = lccc.heldout()
+    held.update(extra)
     for p in ("benchmark-v1/dialogue-dev", "mixed-v1/dev", "mixed-v1/test"):
         for line in (OUT.parent / (p+".jsonl")).open():
             r = json.loads(line)

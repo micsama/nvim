@@ -10,12 +10,14 @@ import numpy as np
 from general import train_joint_mlx as m
 
 
-def evaluate_history(name):
+def evaluate_history(name, domains=False):
     # Score the next character with gold history. Compare all characters for
     # NLL and only homophones for conditional accuracy. Full keys avoid repeats.
     groups = defaultdict(list)
-    path = m.OUT.parent / "benchmark-v1/joint-dev.jsonl"
-    for line in path.open():
+    paths = [m.OUT.parent / "benchmark-v1/joint-dev.jsonl"]
+    if domains:
+        paths.append(m.OUT.parent / "domains-v1/dev.jsonl")
+    for line in (line for path in paths for line in path.open()):
         row = json.loads(line)
         raw, left, text = row["keys"], row["left"], row["targets"][0]
         if len(raw) % 2:
@@ -118,6 +120,25 @@ def mix(large, technical):
 
 
 
+def domains(seed, repeat):
+    # Both sizes start after the same two modern epochs. Same examples,
+    # learning rate, optimizer and order. No change to the installed decoder.
+    with np.load(m.OUT.parent/"domains-v1/mix.npz") as parts:
+        rows = [parts[k] for k in parts.files]
+    for source, size in (("mac-lm", "4x256"), ("probe-lm-6x384-206", "6x384")):
+        name = f"domain-lm-{size}-{seed}"
+        if repeat:
+            source, name = name, name+"-x3"
+        else:
+            evaluate_history(source, domains=True)
+        mx.random.seed(seed)
+        m.train(name, m.load(source), rows, m.language_loss, {"history": .00025},
+                tokens=12288, warmup=24, seed=seed+int(repeat), epochs=2 if repeat else 1)
+        evaluate_history(name, domains=True)
+    if not repeat:
+        evaluate_history("mac-lm-lccc", domains=True)
+
+
 def four_layers(weights):
     keep = (0, 2, 5, 7)
     result = {}
@@ -157,7 +178,7 @@ def shrink(distill):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue"))
+    parser.add_argument("experiment", choices=("reference", "lm", "distill", "supervised", "mix", "dialogue", "domains", "repeat"))
     parser.add_argument("--width", type=int, default=384)
     parser.add_argument("--layers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=m.SEED)
@@ -167,6 +188,8 @@ if __name__ == "__main__":
     if args.experiment == "reference":
         for stage in ("mac-lm", "mac-lm-lccc"):
             evaluate_history(stage)
+    elif args.experiment in ("domains", "repeat"):
+        domains(args.seed, args.experiment == "repeat")
     elif args.experiment == "lm":
         language(args.width, args.layers, args.seed)
     elif args.experiment in ("mix", "dialogue"):
