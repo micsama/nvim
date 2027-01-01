@@ -106,12 +106,34 @@ def trace_input():
         yield row["left"]+"\t"+raw+"\n"
 
 
+def trace_payload(paced):
+    # Keep complete full/half pairs, one in four, for the slower paced replay.
+    return "".join(r for i, r in enumerate(trace_input()) if not paced or i//2 % 4 == 0)
+
+
+def stages(program, resources, paced):
+    """Compare component means on the same slow events, without adding separate P95s."""
+    import numpy as np
+
+    payload = trace_payload(paced)
+    flags = ["--stages", "--paced"] if paced else ["--stages"]
+    columns = "total encoder history joint hints other history_batches older_only_batches".split()
+    for root in resources:
+        output = subprocess.check_output([program, root, *flags], input=payload, text=True)
+        events = np.loadtxt(output.splitlines())
+        for name, part in (("1-14", events[events[:, 0] <= 14]), ("15+", events[events[:, 0] > 14])):
+            # Rank by total time, then look at what ran inside exactly those keypresses.
+            slow = part[np.argsort(part[:, 1])[len(part)*95//100:]]
+            for label, rows in (("all", part), ("slowest 5%", slow)):
+                means = rows[:, 1:].mean(axis=0).round(3).tolist()
+                print(root, name, label, len(rows), dict(zip(columns, means, strict=True)), flush=True)
+
+
 def compare_traces(resources, programs, paced=False, trial=None):
     """Time two builds or two models on identical events, in opposite orders."""
     import numpy as np
 
-    # Keep complete full/half pairs, one in four, for the slower paced replay.
-    payload = "".join(r for i, r in enumerate(trace_input()) if not paced or i//2 % 4 == 0)
+    payload = trace_payload(paced)
     flags = ["--trace", "--paced"] if paced else ["--trace"]
     print("sequences", payload.count("\n"), "gap ms", 50 if paced else 0, flush=True)
     count = sum(len(r.split("\t")[1]) for r in payload.splitlines())
@@ -322,15 +344,20 @@ if __name__ == "__main__":
                       help="compare two Profile binaries on every keystroke")
     mode.add_argument("--trace-models", type=Path, metavar="PROFILE",
                       help="compare two resource folders with the same Profile binary")
+    mode.add_argument("--stages", type=Path, metavar="STAGES",
+                      help="component means in all and the slowest 5%% of keystrokes")
     parser.add_argument("--paced", action="store_true",
-                        help="with --trace, take one in four pairs and pause 50 ms between keys")
+                        help="trace one in four pairs and pause 50 ms between keys")
     mode.add_argument("--mixed", action="store_true", help="lowercase ASCII keys, at most 48")
     mode.add_argument("--english-dict", type=Path, help="compare independent English hints on mixed-dev")
     mode.add_argument("--identifiers", action="store_true", help="same model, without and with English parts")
     mode.add_argument("--rows", type=Path, help="JSONL with group, left, keys and targets")
     args = parser.parse_args()
-    if args.paced and not (args.trace or args.trace_models):
-        parser.error("--paced requires --trace or --trace-models")
+    if args.paced and not (args.trace or args.trace_models or args.stages):
+        parser.error("--paced requires --trace, --trace-models or --stages")
+    if args.stages:
+        stages(args.stages, args.resources, args.paced)
+        raise SystemExit
     if args.fixed:
         for root in args.resources:
             print(root)

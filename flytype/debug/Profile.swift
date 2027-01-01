@@ -11,6 +11,13 @@ import Foundation
   // Emit the whole visible row after every event. Keep JSON out of the timer.
   static func trace(_ engine: CursorEngine, paced: Bool) throws {
     let encoder = JSONEncoder()
+    #if JOINT_PROFILE
+    let stages = CommandLine.arguments.contains("--stages")
+    #else
+    if CommandLine.arguments.contains("--stages") {
+      smokeFailure("use the Stages binary built by scripts/profile.sh <Resources> --stages")
+    }
+    #endif
     defer { if paced { TypingPace.rest() } }
     while let line = readLine() {
       let fields = line.components(separatedBy: "\t")
@@ -21,11 +28,22 @@ import Foundation
         let key = c == "<" ? "backspace" : String(c)
         if paced { Thread.sleep(forTimeInterval: 0.05) }
         let busy = engine.frame.composing
+        #if JOINT_PROFILE
+        sample = JointProfile()
+        #endif
         let start = KeyTiming.now()
         if paced && busy { TypingPace.key() }
         let effect = engine.handle(key)
         if paced && !busy && effect.handled { TypingPace.key() }
         let elapsed = KeyTiming.ms(start)
+        #if JOINT_PROFILE
+        if stages {
+          sample.total = elapsed
+          print(engine.frame.raw.count, elapsed, sample.encoder, sample.history, sample.joint,
+                sample.hint, sample.other, sample.textSteps, sample.skippable, separator: "\t")
+          continue
+        }
+        #endif
         let row = try encoder.encode(engine.frame.items.map(\.text))
         print(engine.frame.raw.count, elapsed, String(decoding: row, as: UTF8.self),
               separator: "\t")
@@ -42,7 +60,7 @@ import Foundation
       engine.clear()
       for key in raw { _ = engine.handle(String(key)) }
     }
-    if CommandLine.arguments.contains("--trace") {
+    if CommandLine.arguments.contains("--trace") || CommandLine.arguments.contains("--stages") {
       try trace(engine, paced: CommandLine.arguments.contains("--paced"))
       return
     }
