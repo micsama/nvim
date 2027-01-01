@@ -7,10 +7,10 @@
 void keep_warm(uint64_t nanoseconds);
 
 // The joint model operates on one composition at a time.
-// One context (BOS + 32 characters), then three disjoint generations. Offset
-// zero uses the last context node. Nonempty prefixes use offsets 1 through 47.
-enum { JointContext = 33, JointMaxKeys = 48, JointBeam = 4, JointBanks = 3,
-       JointBankSize = (JointMaxKeys-1)*JointBeam };
+// Context, one live beam per offset, then a bounded cache of distinct prefixes.
+// Only the live beam has parent links. Cached states can be evicted at any step.
+enum { JointContext = 33, JointMaxKeys = 48, JointBeam = 4,
+       JointLive = (JointMaxKeys-1)*JointBeam, JointCache = 2*JointLive };
 typedef struct JointState JointState;
 // layers: key encoder layers; width, blocks: causal text model.
 JointState *joint_create(int bits, int layers, int width, int blocks);
@@ -20,6 +20,7 @@ size_t joint_bytes(int bits, int layers, int width, int blocks);
 bool joint_encode(JointState *state, const void *data, int n, const int32_t *ids, const float *features);
 bool joint_history(JointState *state, const void *data, int start, int count,
                    const int32_t *tokens, const int32_t *parents, const int32_t *reuse);
+void joint_remember(JointState *state, int node, int slot);
 bool joint_scores(JointState *state, const void *data, int at, int literal,
                   int start, int count, const int32_t *ids, int choices, float *out);
 size_t word_end_bytes(int width);

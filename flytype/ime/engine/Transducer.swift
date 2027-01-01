@@ -19,14 +19,14 @@ final class CursorModel {
   private let english: [String: Float]
   private let englishParts: [String: Float]
   private let state: OpaquePointer
-  private var previous: [String: Int32] = [:]
-  private var older: [String: Int32] = [:]
+  private var cached: [String: Int32] = [:]
+  private var occupants = [String]()
+  private var nextSlot = 0
   #if JOINT_PROFILE
-  // Count possible reuse beyond the last decode without storing extra KV tensors.
+  // Count reappearing prefixes that have already been evicted.
   private var seenPrefixes = Set<String>()
   #endif
   private var context: [Int32] = []
-  private var bank = 0
   #if SEARCH_TRACE
   // Prefixes expanded in the most recent search. The model never sees labels.
   var branches: [String: String]?
@@ -107,12 +107,35 @@ final class CursorModel {
 
   deinit { joint_destroy(state) }
 
-  func reset() {
-    previous.removeAll(keepingCapacity: true)
-    older.removeAll(keepingCapacity: true)
+  private func clearPrefixes() {
+    cached.removeAll(keepingCapacity: true)
+    occupants.removeAll(keepingCapacity: true)
+    nextSlot = 0
     #if JOINT_PROFILE
     seenPrefixes.removeAll(keepingCapacity: true)
     #endif
+  }
+
+  // Cache each distinct causal state once. Repeating a path on every key
+  // leaves space for alternatives that disappear for several keystrokes.
+  private func remember(_ text: String, node: Int32) {
+    if occupants.count == Int(JointCache) {
+      cached.removeValue(forKey: occupants[nextSlot])
+      occupants[nextSlot] = text
+    } else {
+      occupants.append(text)
+    }
+    let slot = Int32(nextSlot)
+    joint_remember(state, node, slot)
+    cached[text] = slot
+    nextSlot = (nextSlot + 1) % Int(JointCache)
+    #if JOINT_PROFILE
+    seenPrefixes.insert(text)
+    #endif
+  }
+
+  func reset() {
+    clearPrefixes()
     context = []
     joint_reset(state)
   }
@@ -289,11 +312,9 @@ final class CursorModel {
     JointProfile.sample.encoder += KeyTiming.ms(encodeStart)
     #endif
     if history != context {
-      previous.removeAll(keepingCapacity: true)
-      older.removeAll(keepingCapacity: true)
+      clearPrefixes()
       let parents = history.indices.map { Int32($0-1) }
       #if JOINT_PROFILE
-      seenPrefixes.removeAll(keepingCapacity: true)
       let prefillStart = KeyTiming.now()
       #endif
       guard joint_history(state, data, 0, Int32(start), history, parents,
@@ -305,9 +326,6 @@ final class CursorModel {
     }
     // A full syllable often revives a path that disappeared on the first key.
     // Only the causal text state is reusable. Scores and lexical evidence change.
-    bank = (bank+1) % Int(JointBanks)
-    let bankStart = Int(JointContext) + bank * Int(JointBankSize)
-    var fresh: [String: Int32] = [:]
     var beams = [[Path]](repeating: [], count: input.count+1)
     beams[0] = [Path()]
     var result = Prediction()
@@ -332,15 +350,14 @@ final class CursorModel {
       if off == 0 {
         base = Int32(start-1)
       } else {
-        base = Int32(bankStart + (off-1) * Int(JointBeam))
+        base = Int32(Int(JointContext) + (off-1) * Int(JointBeam))
         #if JOINT_PROFILE
         let historyStart = KeyTiming.now()
         #endif
-        let reuse = live.map { previous[$0.text] ?? older[$0.text] ?? -1 }
+        let reuse = live.map { cached[$0.text] ?? -1 }
         guard joint_history(state, data, base, count, live.map(\.token), live.map(\.parent), reuse)
         else { return Prediction() }
         #if JOINT_PROFILE
-        JointProfile.sample.history += KeyTiming.ms(historyStart)
         let misses = zip(live, reuse).filter { $0.1 < 0 }
         let evicted = misses.filter { seenPrefixes.contains($0.0.text) }.count
         JointProfile.sample.requested += live.count
@@ -350,6 +367,13 @@ final class CursorModel {
           JointProfile.sample.textSteps += 1
           if misses.count == evicted { JointProfile.sample.skippable += 1 }
         }
+        #endif
+        // All hits have been copied into the live beam before any eviction.
+        for i in reuse.indices where reuse[i] < 0 {
+          remember(live[i].text, node: base + Int32(i))
+        }
+        #if JOINT_PROFILE
+        JointProfile.sample.history += KeyTiming.ms(historyStart)
         #endif
       }
       var scores = [Float](repeating: 0, count: live.count*n)
@@ -367,7 +391,6 @@ final class CursorModel {
       #endif
       for (i, path) in live.enumerated() {
         let node = base + Int32(i)
-        if off > 0 { fresh[path.text] = node }
         let shift = i*n
         beams[off+1].append(Path(text: path.text+tokens[Int(keys[off])], parent: node,
                                   token: keys[off], score: path.score+scores[shift]))
@@ -384,11 +407,6 @@ final class CursorModel {
         }
       }
     }
-    #if JOINT_PROFILE
-    seenPrefixes.formUnion(fresh.keys)
-    #endif
-    older = previous
-    previous = fresh
     var finals = beams[input.count].sorted { $0.score > $1.score }.prefix(Int(JointBeam))
     if let endWeight {
       for i in finals.indices where finals[i].text.last?.isIdeograph == true {

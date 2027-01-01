@@ -8,7 +8,7 @@
 // key layers, text width and text blocks come from joint.json. Projection rows remain
 // directly addressable.
 enum { V=7995, K=384, N=97, B=JointBeam, P=JointContext,
-       Nodes=P+JointBanks*JointBankSize, MaxH=384, MaxLayers=8,
+       CacheStart=P+JointLive, Nodes=CacheStart+JointCache, MaxH=384, MaxLayers=8,
        Tmp=P*3*MaxH>N*K ? P*3*MaxH : N*K };
 // Offsets are in 32-bit words. Only the large matrices use block storage.
 typedef struct {
@@ -143,12 +143,24 @@ bool joint_encode(JointState *s, const void *data, int n, const int32_t *ids, co
   return true;
 }
 
+// Save only the final state and per-layer K,V. A live node always gets a
+// parent from the current beam, never a link into an evictable cache slot.
+static inline void copy_history(JointState *s, int dest, int src) {
+  memcpy(kv(s,dest,0,0),kv(s,src,0,0),2*s->blocks*s->H*sizeof(float));
+  memcpy(s->h+dest*s->H,s->h+src*s->H,s->H*sizeof(float));
+}
+
+void joint_remember(JointState *s, int node, int slot) {
+  if (node<P || node>=CacheStart || slot<0 || slot>=JointCache) return;
+  copy_history(s,CacheStart+slot,node);
+}
+
 // Each node stores one token's K,V at every layer, and links to its prefix.
 // The initial context can be evaluated in one causal batch. Later batches
 // contain only new siblings from the beam at a single consumed key offset.
 bool joint_history(JointState *s, const void *data, int start, int count,
                    const int32_t *tokens, const int32_t *parents, const int32_t *reuse) {
-  if (count<1 || count>P || start<0 || start>Nodes-count) return false;
+  if (count<1 || count>P || start<0 || start>CacheStart-count) return false;
   const float *m=data;
   const Layout w=s->w;
   const int H=s->H, blocks=s->blocks;
@@ -156,13 +168,12 @@ bool joint_history(JointState *s, const void *data, int start, int count,
   float x[P*MaxH], *tmp=s->tmp, *qkv=s->qkv;
   for (int i=0;i<count;i++) {
     int id=start+i, parent=parents[i], old=reuse[i];
-    if (parent < -1 || parent>=id || old>=Nodes || tokens[i]<1 || tokens[i]>=V) return false;
+    if (parent < -1 || parent>=id || old>=JointCache || tokens[i]<1 || tokens[i]>=V) return false;
     Node *node=s->node+id;
     int depth=parent<0 ? 0 : s->node[parent].depth+1;
     if (depth>=N) return false;
     if (old>=0) {
-      memcpy(kv(s,id,0,0),kv(s,old,0,0),2*blocks*H*sizeof(float));
-      memcpy(s->h+id*H,s->h+old*H,H*sizeof(float));
+      copy_history(s,id,CacheStart+old);
     } else {
       slots[n]=id;
       float token[MaxH];
