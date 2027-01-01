@@ -1,0 +1,8 @@
+9051ce26b941ba618c92ffb6ec1df7b4822b7eb7cb71f0a827bb84b419d1719a  private/key-actions/runs/w2-word-trial/transduce-phrases-context-joint-qat/model.safetensors
+d71a7f745f378be40778bd7db219a3e9336c57c223e6516d240d55cbe3449a7b  private/key-actions/runs/w2-word-trial/paths/model.safetensors
+147371afb59f5ca9eba9cf95eb3bc1d3f2da152a6472447630078fafb2b0f282  private/key-actions/table.json
+696ff23924f5c2499c82b940b47178ac268766e6f7136b7f927edefd733d342c  private/key-actions/hints.json
+bcbc0c10d15354e7cfbfb09d66279223ea27be3cae2d44e29b83eeda7c3d8d37  private/key-actions/joint-lexicon/public.tsv
+db4b8cca414db4cf487b933d07a0514f77caf44f9f3d392f2bc9d7ba0d511c58  data/corpus/sources/THUOCL/THUOCL-LICENSE
+18ba0984839f85853b29fadaf992f7dba8fd0ca0fbeae34de2b8735222dc7a37  data/corpus/sources/jieba/jieba-LICENSE
+d8088ea4d943a73b96afb81c5e85b2aa064faf37f1b56b98a3212e31d811d2f6  private/identifier-parts/counts.json

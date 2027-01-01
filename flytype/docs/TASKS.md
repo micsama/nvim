@@ -2,6 +2,8 @@
 
 **2027-01-01**　M4 Pro 的候选包为 [v0.4.0-rc1](RETRAIN.md#构建-v040-rc1)，已构建，未安装。M4 Pro 在用 v0.3.0-mlx。M1 Pro 已装 [W2 CUDA](results/w2-cuda.md)。应用外壳均为 0.3.0，按模型名区分。历次版本见[版本简史](VERSIONS.md)。
 
+M1 Pro 有三个[独立试打窗口](../README.md#独立试打)。先试只换前缀的窗口，再试新整词层和中英切换。经常分段输入英文时还可以对照迁移版。窗口都不注册系统输入源。固定测试、英文上屏后重新输入和停手时的正确前缀长度见[本机实验](results/w2-context-words.md)。
+
 方向和优先级见[接下来的方向](ROADMAP.md)，数据缺口见[语料清单](DATA.md)。这里只放近期要做、要验收的事。
 
 ## 近期任务
@@ -14,6 +16,12 @@
 ## 固定回归用例
 
 每次发布都要回放，关闭个人词。用 `CursorCheck --decode` 看完整候选，`--predict` 看逐键输入后实际显示的前三项。下表的名次指期望答案所在的位置。前文为空时，行首仍要有一个制表符。
+
+完成 `--check`、`--w2`、`--word-trial` 或 `--transfer-trial` 构建后，在 `flytype/` 执行以下命令。它直接读取下表，可传入多个资源目录，不需要下载训练语料。
+
+```sh
+.venv/bin/python -m debug.bench --fixed "$HOME/Library/Input Methods/Xiaohe.app/Contents/Resources"
+```
 
 | 前文 | 按键 | 期望 | v0.3.0-mlx 首选 | v0.4.0-rc1 首选 | 完整 / 显示名次 |
 |---|---|---|---|---|---|

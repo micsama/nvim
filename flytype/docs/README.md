@@ -5,6 +5,7 @@
 > 2026-12-31 重组目录：代码分成 `ime/`、`training/`、`debug/`、`scripts/`，甲和早期实验的代码已删除。存档文档和早期报告里的 `general/`、`cursor/`、`app/` 路径及命令，以 Git 标签 `flytype/pre-restructure` 为准。
 
 ## 现状
+- [W2 整词试打与语境训练](results/w2-context-words.md) 对比 M1 Pro 的前缀、整词、权重迁移三个试打窗口，记录真实语境与个人词训练、跨项目混写、逐键回放和延迟。
 - [v0.4.0-rc1 对照与取舍](results/round-0.5.md) 包含工程混写、同音词、成语、按键纠错和逐键延迟。
 - [W2 在 Mac 上的三项实验](results/w2-mac.md) 包含两种语境微调、逐键缓存对照、英文组合词试打和跨机复现方法。
 - [W2 CUDA 复训与 M1 Pro 回放](results/w2-cuda.md) 记录本次迁移、训练耗时和新旧模型对比。

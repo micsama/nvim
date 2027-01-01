@@ -4,6 +4,8 @@ macOS 上的小鹤双拼输入法。输入、候选排序和个人词库都在�
 
 > 2027-01-01 在 RTX 5070 上完成 [W2 复训和 M1 Pro 回放](docs/results/w2-cuda.md)。已有 W2 权重时直接运行 `bash scripts/build.sh --w2`。换电脑请先看[复用当前模型](#在另一台-mac-复用当前模型)或[复训步骤](docs/RETRAIN.md)。[下一步实验](docs/W2-NEXT.md)
 
+在 M1 Pro 上可以打开[三个独立试打窗口](#独立试打)。先试原 W2 的前缀展示，再对比整词和中英切换。三个窗口都使用[按文字前缀复用的缓存](docs/results/w2-context-words.md#让同一个文字前缀只占一个缓存位置)，不替换正在使用的输入法。
+
 [版本简史](docs/VERSIONS.md) · [安装与更新](#安装与更新) · [选词与按键](#选词与按键) · [个人词库与日志](#个人词库与日志) · [错例排查](docs/BADCASE.md) · [复训](docs/RETRAIN.md) · [下一步与验收](docs/TASKS.md) · [全部文档](docs/README.md)
 
 ## 目录与入口
@@ -41,6 +43,27 @@ bash scripts/build.sh --w2 && bash build/安装小鹤.command
 - 内容相同且已经启用时跳过安装。替换成功后删除被替换的程序。
 
 ### 独立试打
+
+**只换前缀展示**可以直接使用[现有 W2 资源](#在另一台-mac-复用当前模型)。试打窗口里切到 ABC。打一整串按键，首选后半句不合适时，可以用数字先选正确的前半句。模型、公共词表和英文提示与系统 W2 相同。窗口使用空的临时个人词表，系统个人记录不参与比较。
+
+```sh
+bash scripts/build.sh --prefix-trial
+open "build/小鹤前缀试打.app"
+```
+
+**W2 整词试打版**在 Mac 上接着训练了前文、整词和中英切换。用[独立资源包](#整词试打资源包)或[在 Mac 上复训](docs/RETRAIN.md#在-mac-上复训整词试打版)后执行以下命令。切到 ABC，在试打窗口里输入。空格选整句，数字也可以只选前半句。个人词退出即清空，窗口不记录输入日志，也不会替换系统输入法。测量结果见[整词试打报告](docs/results/w2-context-words.md)。
+
+```sh
+bash scripts/build.sh --word-trial
+open "build/小鹤 W2 整词试打.app"
+```
+
+**W2 迁移试打版**适合对比英文已经上屏后继续输入中文或英文的情况。它把切换训练产生的权重变化迁回原 W2，使用同一套整词层、前缀策略和试打程序。单独输入英文时，整词试打版的首选更好。详见[上屏后的对照](docs/results/w2-context-words.md#英文已经上屏以后)。使用下方迁移版资源包或[训练后迁移](docs/RETRAIN.md#在-mac-上复训整词试打版)。
+
+```sh
+bash scripts/build.sh --transfer-trial
+open "build/小鹤 W2 迁移试打.app"
+```
 
 **W2 试打版**在相同的 INT4 模型上测试文字前缀缓存和英文组合词。使用下方跨机包或按[实验记录](docs/results/w2-mac.md)准备词频，执行以下命令。窗口内切到 ABC 输入，个人词只在本次试打中生效，退出后清空。不会注册或切换系统输入法。
 
@@ -102,7 +125,7 @@ open "build/小鹤 W2 试打.app"
 - **英文词**　用回车上屏的字母会记进同一个词库，下次剩余按键与它完全相同时成为候选，不分大小写匹配，按记住的写法上屏。模型首选英文时使用记住的写法，中文排第一时英文放在第二位。切换窗口或输入源时自动上屏的字母不学。
 - 直接空格或标点接受首选不加分。只主动选了前缀、后半段直接空格时，只学前缀。分开上屏的文字不会自动拼成词。
 - 上屏后两秒内紧接着退格可撤销本次学习，也可在菜单里点「忘记最近学习的……」。个人词库只保存按键、文字、权重和更新时间。
-- 独立试打和离线回放不读取系统个人词库。试打写入 `Feedback/trial.jsonl`，有单独的记录开关。
+- 独立试打和离线回放不读取系统个人词库。前缀、整词、迁移等带临时个人词的试打窗口不记录输入。带「记录选词和前文」开关的普通试打窗口开启记录后写入 `Feedback/trial.jsonl`。
 - 系统开启安全输入时小鹤放行按键。取消组字、回车提交的原文不会写入选词日志，回车提交的字母只进个人词库。日志可能包含当前应用里的前文，未经脱敏，不会自动上传或训练。可从菜单打开日志目录，或查看[本机输入回放](docs/TRAINING.md#本机输入回放)。
 
 ## 输入源排查
@@ -153,6 +176,31 @@ bash scripts/build.sh --w2 && bash build/安装小鹤.command
 ```
 
 最后一行应显示 `transduce-phrases-w2-cuda-qat`。默认 MLX 构建的模型放在 `private/key-actions/transduce-phrases-lccc-qat/model.safetensors`，用[旧版安装选项](#使用当前模型)。
+
+### 整词试打资源包
+
+只想试打时，按需将已构建的应用打包，传给另一台 Apple Silicon Mac。解压后打开独立窗口。应用使用本机临时签名，未做公证。
+
+```sh
+.venv/bin/python -m zipfile -c build/w2-prefix-trial.zip "build/小鹤前缀试打.app"
+.venv/bin/python -m zipfile -c build/w2-word-trial.zip "build/小鹤 W2 整词试打.app"
+.venv/bin/python -m zipfile -c build/w2-transfer-trial.zip "build/小鹤 W2 迁移试打.app"
+```
+
+需要重建时，按[整词版清单](data/w2-words-mac.sha256)或[迁移版清单](data/w2-transfer-mac.sha256)传输对应资源包。每个包都含两份 safetensors、公共词表、动作表、英文提示和许可。原始语料和个人输入均不在包中。
+
+```sh
+# 已有模型的 Mac，在 flytype/ 下打包
+variant=words  # 迁移版使用 transfer
+cut -c67- "data/w2-$variant-mac.sha256" | COPYFILE_DISABLE=1 tar -czf "build/w2-$variant-mac.tar.gz" -T -
+
+# 新 Mac 拉取同一版本源码，准备 Python 环境后进入 flytype/
+variant=words  # 与资源包名称一致
+tar -xzf "$HOME/Downloads/w2-$variant-mac.tar.gz"
+shasum -a 256 -c "data/w2-$variant-mac.sha256"
+```
+
+校验后按[独立试打](#独立试打)中的命令构建并打开对应窗口。整词版用 `--word-trial`，迁移版用 `--transfer-trial`。
 
 ## 数据与用途
 

@@ -45,12 +45,11 @@ d=build/FlyCursor.app/Contents/Resources
 
 在没有 CUDA 的 Mac 上，也可以用相同底座做 [MLX 语境微调、逐键对比和未收录英文组合词试打](results/w2-mac.md)。`bash scripts/build.sh --w2-trial` 只构建独立窗口。试打和系统构建都使用更新后的文字前缀缓存，仅试打版启用组合词提示。
 
-单独复测个人词、翻页和选词时，在 Mac 的 `flytype/` 目录用上面构建时生成的原生目标文件。引擎使用临时词表，不写入真实个人记录。
+复测个人词、翻页和选词时，使用 `--check`、`--w2`、`--word-trial` 或 `--transfer-trial` 构建时生成的 `build/CursorCheck` 和 `build/Effort`。引擎使用临时词表，不写入真实个人记录。
 
 ```sh
-xcrun swiftc -O -import-objc-header ime/engine/Decode.h -framework Accelerate \
-  ime/engine/*.swift build/Warm.o build/Joint.o debug/Effort.swift -o build/Effort
 .venv/bin/python -m debug.bench --usage "$d"
+.venv/bin/python -m debug.bench --compare-prefixes "$d"
 .venv/bin/python -m debug.bench --mixed "$d"
 .venv/bin/python -m debug.bench --english-dict /usr/share/dict/words "$d"
 bash scripts/profile.sh "$d"
@@ -58,7 +57,146 @@ bash scripts/profile.sh "$d"
 
 词典对照只在临时目录扩充英文提示，使用 macOS 自带词典。各项模型文件均沿用指定资源目录的内容，包括可选的纠错权重。计时请等其他批量回放跑完后再开始。分项与样本范围见 [W2 复训记录](results/w2-cuda.md)。
 
+`--compare-prefixes` 可直接传 W4 或其他已有模型的资源目录。先按最终候选的前缀一致程度展示，再按最佳路径各步的累计概率估计能省多少次选择。两轮共享相同的权重和输入，脚本只在临时目录切换 `pathPrefix`。加 `--independent` 可再试第二批 1,920 条。手工导出时用 `--path-prefix` 开启该显示方式，无须训练整词层。现有系统构建默认保持原策略。
+
 另可单独在训练机用 `python -m debug.cuda_batch keys` 或 `python -m debug.cuda_batch history` 测批量。使用相同数量、相同宽度的真实窗口，计入传输、前向、反向、梯度裁剪和 AdamW 更新，不写入检查点。
+
+## 在 Mac 上复训整词试打版
+
+这一条在 W2 CUDA 的 safetensors 上用 MLX 训练，部署时仍导出 INT4。要直接试用请看[资源包](../README.md#整词试打资源包)。整个过程不用访问个人输入记录。
+
+1. 按上面的 W2 步骤准备原始权重、动作表、英文提示、公共中文词表、留出集和模拟个人词。保留 W2 整词阶段的 `word-train.tsv`、`words.jsonl` 以及两份文字 mix。原来训练 W2 的机器可以先生成 `word-context.jsonl`，之后整词微调只需要它与 `words.jsonl`，无须传输两份 mix。
+2. 按 [DATA](DATA.md) 准备 `modern.tsv`、`more.tsv`、`balanced.tsv`、`extra.tsv`、`script-labels.jsonl`、DuLeMon、jieba、LCCC 的两个文字分片缓存、MDN 存档及其训练文档名单、课程资料。混写步骤首次执行会按 [engineering.py](../training/corpus/engineering.py) 的提交号下载工程文档。
+3. 在 Apple Silicon 的 `flytype/` 下激活现有 Python 环境。训练缓存位于 `private/key-actions/context-data/`，两个实验目录位于 `private/key-actions/runs/`。一次完整运行依次执行下列步骤，重复实验时可以复用输入没有变化的缓存。
+
+```sh
+# 只在有原始 W2 训练数据且尚未生成语境文件时执行
+FLYTYPE_RUN=w2 python -m training.corpus.word_data --context-pool
+
+# 真实输入停点、同码用法、英文切换
+python -m training.corpus.tech identifiers
+python -m training.corpus.context_windows
+python -m training.corpus.context_windows --contrast
+python -m training.corpus.mixed_windows
+python -m training.corpus.mixed_windows --audit
+
+export FLYTYPE_RUN=w2-context-words
+python -m training.model.context_tune teacher
+python -m training.corpus.word_paths
+python -m training.model.context_tune tune
+python -m training.model.context_tune states
+python -m training.model.context_tune contrast
+python -m training.model.context_tune words
+
+FLYTYPE_RUN=w2-word-trial python -m training.model.context_tune switch --source w2-context-words
+unset FLYTYPE_RUN
+bash scripts/build.sh --word-trial
+```
+
+`teacher` 用原 W2 给真实前文打分，`tune` 更新两塔末两层和融合层。更换底座或训练样本后重算这两步。更换微调权重后重算 `states` 和 `contrast`，分别保存普通句子和同码干扰样本在读词表前的状态。个人词训练样本由 `word_paths` 从公共语料模拟。整词训练借助原句决定已经输出的前缀是否匹配，不能根据未输入的后文找词。详细指标和未采用的方案见[实验记录](results/w2-context-words.md)。
+
+对照同码成对训练时，从同一个 `w2-context-words` 开始。程序按键串各取一对真实前文，每对比较原始用法和交换答案后的完整路径。全码、末字半码各取至多 8,192 对，来源行号写到 `context-data/mixed/pairs.jsonl`。这一步和中英切换用同一个模型、训练入口和导出器。
+
+```sh
+export FLYTYPE_RUN=w2-switch-paired
+python -m training.model.context_tune switch --source w2-context-words --pair-context
+d=private/key-actions/runs/$FLYTYPE_RUN/Resources
+mkdir -p "$d"
+python -m training.model.export_transducer "$d" --model transduce-phrases-context-joint-qat \
+  --bits 4 --word-reader --path-prefix --english-parts private/identifier-parts/counts.json
+cp ime/assets/readings.json "$d/"
+unset FLYTYPE_RUN
+```
+
+要试[上屏之后的切分](results/w2-context-words.md#英文已经上屏以后)，把上面输出目录的名字改成 `w2-switch-committed`，给 `switch` 命令保留 `--pair-context` 并加上 `--after-commit`。起点仍然是 `w2-context-words`。新切窗来自 `mixed/fit.jsonl`，保存在同目录的 `committed.jsonl`，其中的行号从 1 开始。再运行 `python -m training.corpus.mixed_windows --audit` 检查来源和评测保留项。两个额外训练选项都不改变导出格式。
+
+可以把最后一轮切换训练的参数变化迁移到原始 W2。需要原始 W2、`w2-context-words` 和刚才训练出的 `w2-switch-committed`。程序从后者的 `training.json` 读取本轮起点，逐项计算 `W2 + (切换后 − 切换前)`，保留同一份整词层。输出目录要和三个输入目录分开。
+
+```sh
+export FLYTYPE_RUN=w2-switch-transfer
+python -m training.model.context_tune transfer --source w2-switch-committed
+d=private/key-actions/runs/$FLYTYPE_RUN/Resources
+mkdir -p "$d"
+python -m training.model.export_transducer "$d" --model transduce-phrases-context-joint-qat \
+  --bits 4 --word-reader --path-prefix --english-parts private/identifier-parts/counts.json
+cp ime/assets/readings.json "$d/"
+unset FLYTYPE_RUN
+bash scripts/build.sh --transfer-trial
+open "build/小鹤 W2 迁移试打.app"
+```
+
+### 对照及回放
+
+依次执行 `bash scripts/build.sh --w2` 和 `bash scripts/build.sh --word-trial`，将 W2 的资源目录设为 `base`，独立试打的权重设为 `trial`。每个数据分组先跑一次 `base`，再用相同的行顺序逐条比较新模型。原文、预测与耗时文件都保存在忽略目录。先跑开发集，定版后才使用 `--split test`。如果已训练上节的同码配对版，生成 `base` 结果后可再跑 `python -m debug.compare_w2 contrast "$d" --split dev` 和 `python -m debug.compare_w2 contrast "$d" --split switching`。
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1
+base=build/FlyCursor.app/Contents/Resources
+trial="build/小鹤 W2 整词试打.app/Contents/Resources"
+python -m debug.bench --fixed "$base" "$trial"
+for split in screen dev documents switching; do
+  python -m debug.compare_w2 base "$base" --split "$split"
+  python -m debug.compare_w2 trial "$trial" --split "$split"
+done
+for model in "$base" "$trial"; do
+  python -m debug.bench --usage "$model"
+  python -m debug.bench --usage --independent "$model"
+done
+python -m debug.context_pairs "$base" "$trial"
+python -m debug.compare_w2 base "$base" --only public
+python -m debug.compare_w2 trial "$trial" --only public
+python -m debug.compare_w2 base "$base" --only display
+python -m debug.compare_w2 trial "$trial" --only display
+python -m debug.bench --compare-prefixes "$trial"
+python -m debug.bench --compare-prefixes --independent "$base"
+python -m debug.after_english "$base"
+python -m debug.after_english "$trial"
+# 保持同一套试打权重，只去掉组合词提示。外部标识符取自当前环境的开源依赖
+python -m debug.identifier_transfer "$trial" --prepare
+python -m debug.identifier_transfer "$trial"
+for model in "$base" "$trial"; do
+  python -m debug.after_english "$model" --switch-docs dev
+  python -m debug.after_english "$model" --switch-docs transfer
+  python -m debug.identifier_transfer "$model" --continue-name
+done
+python -m debug.compare_w2 base "$base" --only paired
+python -m debug.compare_w2 trial "$trial" --only paired
+python -m debug.compare_w2 base "$base" --only paths
+python -m debug.compare_w2 trial "$trial" --only paths
+
+# 只在确定训练配方、模型和搜索方式之后运行一次
+python -m debug.compare_w2 base "$base" --split test
+python -m debug.compare_w2 trial "$trial" --split test
+
+# 等训练和批量回放结束后再测每键处理时间
+bash scripts/profile.sh "$trial" --trace </dev/null
+python -m debug.bench --trace-models build/profile-joint/Profile --paced "$base" "$trial"
+# 分项计时另编译，不把采样开销计入前一次对照
+bash scripts/profile.sh "$trial" --stages </dev/null
+python -m debug.bench --stages build/profile-joint/Stages --paced "$base" "$trial"
+
+# 单独测各个已构建窗口的 AppKit 按键处理时间，自检截图仅写入 build/
+bash scripts/build.sh --prefix-trial
+"build/小鹤前缀试打.app/Contents/MacOS/FlyCursor" --smoke
+"build/小鹤 W2 整词试打.app/Contents/MacOS/FlyCursor" --smoke
+# 若已构建迁移版，再执行以下命令
+"build/小鹤 W2 迁移试打.app/Contents/MacOS/FlyCursor" --smoke
+```
+
+`--usage` 的 `prefix_lost` 是至少有一次正确开头变短的输入数。`unrecovered` 只统计停手时仍短于此前最好长度的输入，`lost_chars` 是这些输入少掉的正确字数之和。`first_loss_at_stop` 统计最后一键才首次变短的输入。每个完整音节和实际停手点各观察一次，所有统计都在用户选词前完成。
+
+`--paced` 固定抽取 48 串，每次按键前等 50 ms。用 `--trace-models` 对比两种配置的 P50 和 P95，用 `--stages` 分别对短段和长段按总时间排序，统计同一批最慢 5% 事件在各阶段的平均毫秒数。`history_batches` 是每键实际需要更新文字状态的搜索批次数，不含前文预填。`older_only_batches` 只算其中所有缺失状态都曾在更早按键中出现的批次，用来估计把前缀缓存留得更久能省多少次计算。
+
+要复测[文字前缀缓存](results/w2-context-words.md#让同一个文字前缀只占一个缓存位置)，先取出改动前的引擎到独立目录。保持同一份资源，检查两版每个事件后的候选和顺序。去掉 `--paced` 会连续回放 192 串。
+
+```sh
+old=$(mktemp -d "$PWD/build/cache-base.XXXXXX")
+git -C .. archive 9c6fa1c:flytype ime/engine debug/Profile.swift scripts/profile.sh | tar -xf - -C "$old"
+resource="$PWD/$trial"
+bash "$old/scripts/profile.sh" "$resource" --trace </dev/null
+bash scripts/profile.sh "$resource" --trace </dev/null
+python -m debug.bench --trace "$old/build/profile-joint/Profile" build/profile-joint/Profile --paced "$resource"
+```
 
 ## round-0.5 · Mac 分组复训
 
@@ -111,6 +249,14 @@ build/FlyCursor.app/Contents/MacOS/FlyCursor --check
 ```
 
 最后一行应输出 `transduce-phrases-v0.4.0-rc1`。候选模型名写在资源目录的 `joint.json`，应用外壳仍为 0.3.0。命令只在 `build/` 构建和自检，不会替换已安装的输入法。代码标签不含权重。
+
+只想对照前缀时，在保留上述候选版资源的机器运行以下命令。独立窗口复用同一套模型和纠错，只修改可选前缀。没有指定环境变量时，`--prefix-trial` 使用 W2 CUDA。
+
+```sh
+python -m debug.bench --compare-prefixes build/FlyCursor.app/Contents/Resources
+FLYTYPE_RUN=v0.4.0-rc1 FLYTYPE_MODEL=transduce-phrases-v0.4.0-rc1 FLYTYPE_BITS=4 bash scripts/build.sh --prefix-trial
+open "build/小鹤前缀试打.app"
+```
 
 ## v0.3.0-mlx · Apple Silicon 训练
 
